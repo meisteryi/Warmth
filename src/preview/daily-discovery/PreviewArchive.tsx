@@ -18,12 +18,13 @@ import {
   LibrarySectionTabs,
   QuestionArchive,
   type DiscoveryDayRecord,
-  type LibrarySection,
+  type LibrarySectionExtended,
   type QuestionArchiveEntry,
   type RevealMember,
 } from '@/features/daily-discovery';
 import { useLanguage } from '@/lib/i18n';
 import type { PreviewDiary } from './previewStore';
+import { GratitudeArchive, type GratitudeArchiveEntry } from '@/features/weekly-gratitude';
 
 export default function PreviewArchive({
   diaries,
@@ -39,6 +40,7 @@ export default function PreviewArchive({
   partner,
   focusDateKey,
   onOpenDiaryById,
+  gratitude,
 }: {
   diaries: PreviewDiary[];
   days: Record<string, DiscoveryDayRecord>;
@@ -46,14 +48,16 @@ export default function PreviewArchive({
   myId: string;
   onSelect: (diary: PreviewDiary) => void;
   onClose: () => void;
-  section: LibrarySection;
-  onSectionChange: (s: LibrarySection) => void;
+  section: LibrarySectionExtended;
+  onSectionChange: (s: LibrarySectionExtended) => void;
   /** buildQuestionArchive() 결과 (시청자 기준 마스킹 완료) */
   questionEntries: QuestionArchiveEntry[];
   me: RevealMember;
   partner: RevealMember;
   focusDateKey: string | null;
   onOpenDiaryById: (diaryId: string) => void;
+  /** 감사일기 프리뷰: 세 번째 탭 */
+  gratitude?: { entries: GratitudeArchiveEntry[]; label: string; onWrite: (weekKey: string) => void };
 }) {
   const { language } = useLanguage();
   const copy = getDiscoveryCopy(language);
@@ -74,9 +78,16 @@ export default function PreviewArchive({
         </button>
       </div>
 
-      <LibrarySectionTabs value={section} onChange={onSectionChange} questionCount={questionEntries.length} />
+      <LibrarySectionTabs<LibrarySectionExtended>
+        value={section}
+        onChange={onSectionChange}
+        questionCount={gratitude ? undefined : questionEntries.length}
+        gratitudeLabel={gratitude?.label}
+      />
 
-      {section === 'QUESTION' ? (
+      {section === 'GRATITUDE' && gratitude ? (
+        <GratitudeArchive entries={gratitude.entries} me={me} partner={partner} onWrite={gratitude.onWrite} />
+      ) : section === 'QUESTION' ? (
         <QuestionArchive
           entries={questionEntries}
           me={me}

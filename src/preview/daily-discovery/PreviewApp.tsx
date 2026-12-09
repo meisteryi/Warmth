@@ -31,8 +31,37 @@ import {
   resolveDayQuestion,
   type DiscoveryAnswerDraft,
   type DiscoveryDayEntry,
-  type LibrarySection,
+  type LibrarySectionExtended,
 } from '@/features/daily-discovery';
+import {
+  GratitudeComposer,
+  GratitudeHomeCard,
+  GratitudeJar,
+  GratitudeRevealSheet,
+  buildGratitudeArchive,
+  countGratitudeMoments,
+  emptyGratitudeItems,
+  getGratitudeCopy,
+  getLatestArrivedWeekKey,
+  getUpcomingSundayAt,
+  isGratitudeOpenedBy,
+  listRevealedMoments,
+} from '@/features/weekly-gratitude';
+import {
+  clearGratitudeState,
+  draftKey,
+  emptyGratitudeState,
+  ensureArrivedWeek,
+  listOlderPendingWeeks,
+  loadGratitudeState,
+  openGratitudeNote,
+  saveGratitudeDraft,
+  saveGratitudeState,
+  sealGratitudeAs,
+  sealSampleAs,
+  seedGratitudeSamples,
+  type GratitudePreviewState,
+} from '../weekly-gratitude/gratitudeStore';
 import { installPreviewNetworkGuard, subscribeBlockedCalls, getBlockedCallCount } from './networkGuard';
 import {
   PREVIEW_MEMBERS,
@@ -53,6 +82,7 @@ import {
   assignSpecificQuestion,
   savePreviewState,
   seedArchiveSamples,
+  setSimulatedTime,
   sendDiary,
   simulatedNow,
   submitAnswer,
@@ -73,7 +103,8 @@ type View = 'VIEW_HOME' | 'VIEW_SEALED_LETTER' | 'VIEW_WAX_READY' | 'VIEW_OPENED
 
 const MATCHED_DAYS_AGO = 127;
 
-export default function PreviewApp() {
+/** gratitude: 감사일기 프리뷰(/preview/weekly-gratitude)에서만 켠다 */
+export default function PreviewApp({ gratitude = false }: { gratitude?: boolean } = {}) {
   const [state, setState] = useState<PreviewState | null>(null);
   const [, setTick] = useState(0);
   const [view, setView] = useState<View>('VIEW_HOME');
@@ -90,7 +121,15 @@ export default function PreviewApp() {
   const [replayPending, setReplayPending] = useState(false);
   const [slowMotion, setSlowMotion] = useState(false);
   // 서재: '교환일기' | '오늘의 질문' 구획과, 일기 → 문답 이동 시 바로 열 날짜
-  const [librarySection, setLibrarySection] = useState<LibrarySection>('DIARY');
+  const [librarySection, setLibrarySection] = useState<LibrarySectionExtended>('DIARY');
+  // 감사일기 (프리뷰)
+  const [gState, setGState] = useState<GratitudePreviewState | null>(null);
+  const [composeWeek, setComposeWeek] = useState<string | null>(null);
+  const [revealWeek, setRevealWeek] = useState<string | null>(null);
+  const [revealAnimate, setRevealAnimate] = useState(false);
+  const [jarOpen, setJarOpen] = useState(false);
+  const [gReplayToken, setGReplayToken] = useState(0);
+  const [gForceFolded, setGForceFolded] = useState(false);
   const [archiveFocusKey, setArchiveFocusKey] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mainRef = useRef<HTMLElement>(null);
@@ -105,10 +144,25 @@ export default function PreviewApp() {
   useEffect(() => {
     queueMicrotask(() => {
       setState(loadPreviewState());
+      if (gratitude) setGState(loadGratitudeState());
       setBlockedCalls(getBlockedCallCount());
     });
     return subscribeBlockedCalls((n) => setBlockedCalls(n));
-  }, []);
+  }, [gratitude]);
+
+  const updateG = useCallback(
+    (fn: (g: GratitudePreviewState) => GratitudePreviewState) => {
+      setGState((prev) => {
+        if (!prev) return prev;
+        const next = fn(prev);
+        if (next !== prev && !saveGratitudeState(next)) {
+          queueMicrotask(() => showToast('⚠️ 브라우저 저장 공간이 부족해요. 사진 수를 줄이거나 초기화해주세요.'));
+        }
+        return next;
+      });
+    },
+    [showToast]
+  );
 
   const update = useCallback(
     (fn: (s: PreviewState) => PreviewState) => {
@@ -147,6 +201,22 @@ export default function PreviewApp() {
     // nowMs는 매초 바뀌므로 주기 키와 기록 존재 여부가 바뀔 때만 확인한다
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cycleKey, hasCycleRecord, update, showToast]);
+
+  // 일요일 08:00 감사 노트 도착
+  const latestWeekKey = state ? getLatestArrivedWeekKey(nowMs) : '';
+  const hasWeekRecord = Boolean(gState?.weeks[latestWeekKey]);
+  useEffect(() => {
+    if (!gratitude || !gState || !latestWeekKey || hasWeekRecord) return;
+    const firstLoad = Object.keys(gState.weeks).length === 0;
+    queueMicrotask(() => {
+      updateG((g) => ensureArrivedWeek(g, nowMs));
+      if (!firstLoad) {
+        soundEngine.playPaperRustle();
+        showToast('🍀 이번 주 감사 노트가 도착했어요.');
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gratitude, latestWeekKey, hasWeekRecord, Boolean(gState)]);
 
   const scrollTop = () => mainRef.current?.scrollTo({ top: 0 });
 
@@ -273,6 +343,9 @@ export default function PreviewApp() {
     setRevealDateKey(null);
     setIsMissionOpen(false);
     setJustRevealedKey(null);
+    setComposeWeek(null);
+    setRevealWeek(null);
+    setJarOpen(false);
     // 열람 중인 편지가 있으면 같은 편지를 새 시점으로 다시 연다 (작성자 시점 확인용)
     if (view === 'VIEW_OPENED_DIARY' && activeDiary?.isWaxBroken) {
       scrollTop();
@@ -411,6 +484,10 @@ export default function PreviewApp() {
     },
     resetAll: () => {
       clearPreviewState();
+      if (gratitude) {
+        clearGratitudeState();
+        setGState(emptyGratitudeState());
+      }
       const fresh = createInitialState();
       savePreviewState(fresh);
       setState(fresh);
@@ -420,11 +497,146 @@ export default function PreviewApp() {
     },
   };
 
+  const gWeekNow = gratitude && gState ? (gState.weeks[getLatestArrivedWeekKey(nowMs)] ?? null) : null;
+  const gratitudePanel = gratitude
+    ? {
+        info: {
+          weekKey: gWeekNow?.weekKey ?? null,
+          status: gWeekNow
+            ? (['A', 'B'] as MemberKey[])
+                .map((k) => `${PREVIEW_MEMBERS[k].name} ${gWeekNow.entries[PREVIEW_MEMBERS[k].id] ? '봉인' : isGratitudeOpenedBy(gWeekNow, PREVIEW_MEMBERS[k].id) ? '펼침' : '미개봉'}`)
+                .join(' · ') + (gWeekNow.revealedAt ? ' · 🍀공개됨' : '')
+            : '노트 없음',
+          weeks: gState ? Object.keys(gState.weeks).length : 0,
+          moments: gState ? listRevealedMoments(Object.values(gState.weeks)).length : 0,
+        },
+        jumpToSunday0759: () => {
+          update((s) => setSimulatedTime(s, getUpcomingSundayAt(simulatedNow(s), 7, 59)));
+          goHome();
+          showToast('🕖 다가오는 일요일 오전 7시 59분으로 이동했어요.');
+        },
+        jumpToSunday0800: () => {
+          update((s) => setSimulatedTime(s, getUpcomingSundayAt(simulatedNow(s), 8, 0)));
+          goHome();
+        },
+        jumpNextWeek: () => {
+          update((s) => setSimulatedTime(s, simulatedNow(s) + 7 * 86400000));
+          goHome();
+        },
+        partnerSeal: (withPhoto: boolean) => {
+          if (!gState || !gWeekNow) return;
+          const partnerKey = otherMember(state.viewer);
+          const r = sealSampleAs(gState, gWeekNow.weekKey, partnerKey, nowMs, withPhoto);
+          if (r.error) {
+            showToast(r.error);
+            return;
+          }
+          updateG(() => r.state);
+          showToast(
+            r.revealedNow
+              ? `🍀 ${partner.name} 님도 봉인해서 두 사람의 감사일기가 열렸어요!`
+              : `🔒 ${partner.name} 님이 감사 노트를 봉인했어요.`
+          );
+        },
+        writeMine: () => gWeekNow && openCompose(gWeekNow.weekKey),
+        openReveal: () => {
+          if (gWeekNow?.revealedAt) {
+            setRevealAnimate(true);
+            setRevealWeek(gWeekNow.weekKey);
+          } else showToast('아직 두 사람 모두 봉인하지 않았어요.');
+        },
+        replayNote: () => {
+          if (view !== 'VIEW_HOME') goHome();
+          setGForceFolded(true);
+          setGReplayToken((n) => n + 1);
+          setTimeout(() => document.querySelector('[data-testid="gratitude-card"]')?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 80);
+        },
+        seedSamples: () => {
+          if (!gState) return;
+          const r = seedGratitudeSamples(gState, nowMs);
+          if (r.added > 0) updateG(() => r.state);
+          setLibrarySection('GRATITUDE');
+          setView('VIEW_ARCHIVE');
+          scrollTop();
+          showToast(r.added > 0 ? `📚 지난 감사일기 ${r.added}주를 서재에 채웠어요.` : '이미 지난 감사일기 샘플이 채워져 있어요.');
+        },
+        openArchive: () => {
+          setLibrarySection('GRATITUDE');
+          setView('VIEW_ARCHIVE');
+          scrollTop();
+        },
+        openJar: () => setJarOpen(true),
+        resetGratitude: () => {
+          clearGratitudeState();
+          const fresh = ensureArrivedWeek(emptyGratitudeState(), nowMs);
+          saveGratitudeState(fresh);
+          setGState(fresh);
+          setComposeWeek(null);
+          setRevealWeek(null);
+          showToast('감사일기 프리뷰 데이터를 초기화했어요.');
+        },
+      }
+    : undefined;
+
   const headerState: UIState = view;
   const answerEntry = answerDateKey ? derived.entryOf(answerDateKey) : null;
   const revealEntry = revealDateKey ? derived.entryOf(revealDateKey) : null;
   const meMember = { id: me.id, name: me.name };
   const partnerMember = { id: partner.id, name: partner.name };
+
+  // ── 감사일기 파생 값 ──
+  const gWeek = gratitude && gState ? (gState.weeks[latestWeekKey] ?? null) : null;
+  const myDraft = (weekKey: string) => gState?.drafts[draftKey(weekKey, me.id)] ?? null;
+  const gMyCount = gWeek
+    ? countGratitudeMoments(gWeek.entries[me.id]?.items ?? myDraft(gWeek.weekKey)?.items ?? [])
+    : 0;
+  const gOlder = gratitude && gState ? listOlderPendingWeeks(gState, me.id, latestWeekKey) : [];
+  const gMoments = gratitude && gState ? listRevealedMoments(Object.values(gState.weeks)) : [];
+  const gArchive = gratitude && gState ? buildGratitudeArchive(gState.weeks, { myId: me.id, partnerId: partner.id }) : [];
+  const gCopy = getGratitudeCopy('ko');
+  const composeTarget = composeWeek && gState ? gState.weeks[composeWeek] : null;
+  const openCompose = (weekKey: string) => {
+    if (gState?.weeks[weekKey] && !isGratitudeOpenedBy(gState.weeks[weekKey], me.id)) {
+      updateG((g) => openGratitudeNote(g, weekKey, me.id, nowMs));
+    }
+    setComposeWeek(weekKey);
+  };
+  const handleGratitudeSeal = (weekKey: string, member: MemberKey, items: Parameters<typeof sealGratitudeAs>[3]) => {
+    if (!gState) return;
+    const r = sealGratitudeAs(gState, weekKey, PREVIEW_MEMBERS[member].id, items, nowMs);
+    if (r.error) {
+      showToast(r.error);
+      return null;
+    }
+    updateG(() => r.state);
+    return r;
+  };
+  const gratitudeCard = gratitude ? (
+    <GratitudeHomeCard
+      key={`g-${state.viewer}`}
+      nowMs={nowMs}
+      week={gWeek}
+      me={meMember}
+      partner={partnerMember}
+      myCount={gMyCount}
+      hasDraft={Boolean(gWeek && myDraft(gWeek.weekKey) && countGratitudeMoments(myDraft(gWeek.weekKey)!.items) > 0)}
+      olderPendingWeekKeys={gOlder}
+      revealedMomentCount={gMoments.length}
+      onOpenNote={(weekKey) => {
+        setGForceFolded(false);
+        updateG((g) => openGratitudeNote(g, weekKey, me.id, nowMs));
+      }}
+      onWrite={openCompose}
+      onViewReveal={(weekKey) => {
+        setRevealAnimate(false);
+        setRevealWeek(weekKey);
+      }}
+      onOpenJar={() => setJarOpen(true)}
+      replayToken={gReplayToken}
+      forceFolded={gForceFolded}
+      timeScale={slowMotion ? 6 : 1}
+    />
+  ) : null;
 
   return (
     <div className="h-screen h-dvh max-h-dvh flex flex-col overflow-hidden bg-[#FAF7F2] text-[#2C2A29] selection:bg-[#6B1724]/20 selection:text-[#6B1724]">
@@ -487,6 +699,7 @@ export default function PreviewApp() {
               onOpenSealedLetter={() => latest && openDiary(latest, 'VIEW_HOME')}
               onOpenDiary={() => latest && openDiary(latest, 'VIEW_HOME')}
               dailyDiscoverySlot={
+                <>
                 <DailyDiscoveryCard
                   nowMs={nowMs}
                   todayKey={derived.todayKey}
@@ -507,6 +720,8 @@ export default function PreviewApp() {
                   forceSealed={replayPending}
                   openTimeScale={slowMotion ? 6 : 1}
                 />
+                {gratitudeCard}
+                </>
               }
             />
           )}
@@ -591,6 +806,7 @@ export default function PreviewApp() {
                 if (d) openDiary(d, 'VIEW_ARCHIVE');
                 else showToast('연결된 교환일기를 찾을 수 없어요.');
               }}
+              gratitude={gratitude ? { entries: gArchive, label: gCopy.tab, onWrite: openCompose } : undefined}
             />
           )}
 
@@ -654,11 +870,59 @@ export default function PreviewApp() {
         partner={partnerMember}
       />
 
+      {gratitude && (
+        <>
+          <GratitudeComposer
+            isOpen={Boolean(composeTarget)}
+            weekKey={composeWeek ?? ''}
+            initialItems={(composeWeek && myDraft(composeWeek)?.items) || emptyGratitudeItems()}
+            partnerName={partner.name}
+            partnerAlreadySealed={Boolean(composeTarget?.entries[partner.id])}
+            onDraftChange={(items) => {
+              const wk = composeWeek;
+              if (wk) updateG((g) => saveGratitudeDraft(g, wk, me.id, items, simulatedNow(state)));
+            }}
+            onSeal={(items) => {
+              const wk = composeWeek;
+              setComposeWeek(null);
+              if (!wk) return;
+              const r = handleGratitudeSeal(wk, state.viewer, items);
+              if (r?.revealedNow) {
+                setRevealAnimate(true);
+                setRevealWeek(wk);
+              } else if (r) {
+                showToast(`🍀 감사 노트를 봉인했어요. ${partner.name} 님도 봉인하면 함께 열려요.`);
+              }
+            }}
+            onClose={() => setComposeWeek(null)}
+            timeScale={slowMotion ? 6 : 1}
+          />
+          <GratitudeRevealSheet
+            isOpen={Boolean(revealWeek)}
+            week={revealWeek && gState ? (gState.weeks[revealWeek] ?? null) : null}
+            me={meMember}
+            partner={partnerMember}
+            animate={revealAnimate}
+            onClose={() => {
+              setRevealWeek(null);
+              setRevealAnimate(false);
+            }}
+          />
+          <GratitudeJar
+            isOpen={jarOpen}
+            moments={gMoments}
+            members={{ [PREVIEW_MEMBERS.A.id]: PREVIEW_MEMBERS.A, [PREVIEW_MEMBERS.B.id]: PREVIEW_MEMBERS.B }}
+            onClose={() => setJarOpen(false)}
+          />
+        </>
+      )}
+
       <PreviewTestPanel
         state={state}
         info={panelInfo}
         handlers={handlers}
-        hidden={Boolean(answerEntry) || Boolean(revealEntry) || isMissionOpen}
+        hidden={Boolean(answerEntry) || Boolean(revealEntry) || isMissionOpen || Boolean(composeTarget) || Boolean(revealWeek) || jarOpen}
+        gratitude={gratitudePanel}
       />
     </div>
   );

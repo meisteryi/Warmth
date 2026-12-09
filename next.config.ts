@@ -25,6 +25,9 @@ export default function config(phase: string): NextConfig {
       unoptimized: true,
     },
     devIndicators: false,
+    // 개발 서버 전용: Cloudflare Quick Tunnel(*.trycloudflare.com)로 아이폰에서 프리뷰 확인 시 dev 리소스 허용.
+    // 운영 빌드에는 영향 없음 (감사일기 프리뷰 브랜치 전용, 운영 연동 시 제거)
+    allowedDevOrigins: ["*.trycloudflare.com"],
     // 로컬 에뮬레이터 통합 테스트 빌드를 개발 서버(.next)와 분리하기 위한 선택 옵션 (운영 빌드는 기본값 사용)
     ...(process.env.WARMTH_DIST_DIR ? { distDir: process.env.WARMTH_DIST_DIR } : {}),
     // 서버 전용 라우트(*.server.ts, 예: /api/daily-question/cron)는 서버 배포(Vercel)에서만 포함한다.
