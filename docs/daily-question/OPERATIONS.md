@@ -9,6 +9,8 @@
 
 순서대로 진행한다. 1~3은 main 병합 **전에** 해 두어야 첫날부터 정상 동작한다.
 
+> 👉 클릭 단위 상세 절차: **[SETUP-GUIDE.md](./SETUP-GUIDE.md)**
+
 | # | 작업 | 어디서 | 비고 |
 |---|------|--------|------|
 | 1 | **Firestore 보안 규칙 배포** | `firebase deploy --only firestore:rules` (Firebase CLI, 운영 프로젝트) | 기존 rooms/diaries 규칙은 그대로이고 `dailyQuestions` 규칙만 추가됨. 배포 전 Firebase 콘솔 › Firestore › 규칙 › 시뮬레이터로 확인 가능 |
