@@ -98,11 +98,14 @@ export default function PreviewTestPanel({
   handlers,
   hidden = false,
   gratitude,
+  extra,
 }: {
   state: PreviewState;
   info: PanelInfo;
   handlers: PanelHandlers;
   gratitude?: GratitudePanel;
+  /** 다른 프리뷰(책장 등)가 덧붙이는 패널 섹션 */
+  extra?: React.ReactNode;
   /** 답변 시트·미션 모달 등 서비스 오버레이가 열려 있을 때 패널을 숨겨 버튼을 가리지 않게 한다 */
   hidden?: boolean;
 }) {
@@ -143,6 +146,7 @@ export default function PreviewTestPanel({
             <span className="text-[10px] text-slate-400">로컬 전용</span>
           </div>
           <p className="text-[11px] text-slate-300">🕒 {formatKstClock(info.nowMs)} KST</p>
+          {extra}
 
           {gratitude && (
             <>

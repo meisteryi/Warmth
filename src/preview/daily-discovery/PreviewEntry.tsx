@@ -12,6 +12,6 @@ const PreviewApp = dynamic(() => import('./PreviewApp'), {
   ),
 });
 
-export default function PreviewEntry({ gratitude = false }: { gratitude?: boolean }) {
-  return <PreviewApp gratitude={gratitude} />;
+export default function PreviewEntry({ gratitude = false, bookshelf = false }: { gratitude?: boolean; bookshelf?: boolean }) {
+  return <PreviewApp gratitude={gratitude} bookshelf={bookshelf} />;
 }

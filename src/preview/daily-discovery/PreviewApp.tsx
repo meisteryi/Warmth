@@ -94,20 +94,24 @@ import {
 import PreviewTestPanel, { type PanelHandlers, type PanelInfo } from './PreviewTestPanel';
 import PreviewComposer from './PreviewComposer';
 import PreviewArchive from './PreviewArchive';
+import PreviewCollection from '../memory-bookshelf/PreviewCollection';
+import BookshelfPanelSection from '../memory-bookshelf/BookshelfPanelSection';
+import { useShelfPreview } from '../memory-bookshelf/useShelfPreview';
+import type { BookModel } from '@/features/memory-bookshelf';
 import { buildSamplePhoto, SAMPLE_DIARIES, samplePartnerAnswer } from './samples';
 
 // 컴포넌트 이펙트보다 먼저 외부 호출 차단기를 설치한다.
 if (typeof window !== 'undefined') installPreviewNetworkGuard();
 
-type View = 'VIEW_HOME' | 'VIEW_SEALED_LETTER' | 'VIEW_WAX_READY' | 'VIEW_OPENED_DIARY' | 'VIEW_ARCHIVE' | 'VIEW_WRITE';
+type View = 'VIEW_HOME' | 'VIEW_SEALED_LETTER' | 'VIEW_WAX_READY' | 'VIEW_OPENED_DIARY' | 'VIEW_ARCHIVE' | 'VIEW_WRITE' | 'VIEW_COLLECTION';
 
 const MATCHED_DAYS_AGO = 127;
 
-/** gratitude: 감사일기 프리뷰(/preview/weekly-gratitude)에서만 켠다 */
-export default function PreviewApp({ gratitude = false }: { gratitude?: boolean } = {}) {
+/** gratitude: 감사일기 프리뷰, bookshelf: 빈티지 책장 프리뷰(/preview/memory-bookshelf)에서만 켠다 */
+export default function PreviewApp({ gratitude = false, bookshelf = false }: { gratitude?: boolean; bookshelf?: boolean } = {}) {
   const [state, setState] = useState<PreviewState | null>(null);
   const [, setTick] = useState(0);
-  const [view, setView] = useState<View>('VIEW_HOME');
+  const [view, setView] = useState<View>(bookshelf ? 'VIEW_COLLECTION' : 'VIEW_HOME');
   const [activeDiaryId, setActiveDiaryId] = useState<string | null>(null);
   const [returnTo, setReturnTo] = useState<'VIEW_HOME' | 'VIEW_ARCHIVE'>('VIEW_HOME');
   const [justRevealedKey, setJustRevealedKey] = useState<string | null>(null);
@@ -185,6 +189,16 @@ export default function PreviewApp({ gratitude = false }: { gratitude?: boolean 
   }, []);
 
   const nowMs = state ? simulatedNow(state) : 0;
+  // ── 빈티지 책장 (프리뷰) ──
+  const shelfLive = useMemo(() => {
+    const viewerKey = state?.viewer ?? 'A';
+    const meM = PREVIEW_MEMBERS[viewerKey];
+    const ptM = PREVIEW_MEMBERS[otherMember(viewerKey)];
+    return { diaries: state?.diaries ?? [], days: state?.days ?? {}, weeks: gState ? Object.values(gState.weeks) : [], myId: meM.id, myName: meM.name, partnerName: ptM.name };
+  }, [state?.diaries, state?.days, state?.viewer, gState]);
+  const shelf = useShelfPreview(nowMs, state?.viewer ?? 'A', shelfLive);
+  const [shelfCompletionToken, setShelfCompletionToken] = useState(0);
+  const [shelfOpenToken, setShelfOpenToken] = useState(0);
   const cycleKey = state ? getDiscoveryCycleKey(nowMs) : '';
   const hasCycleRecord = Boolean(state?.days[cycleKey]);
 
@@ -578,7 +592,7 @@ export default function PreviewApp({ gratitude = false }: { gratitude?: boolean 
       }
     : undefined;
 
-  const headerState: UIState = view;
+  const headerState: UIState = view === 'VIEW_COLLECTION' ? 'VIEW_MEMORY_JAR' : view;
   const answerEntry = answerDateKey ? derived.entryOf(answerDateKey) : null;
   const revealEntry = revealDateKey ? derived.entryOf(revealDateKey) : null;
   const meMember = { id: me.id, name: me.name };
@@ -649,7 +663,7 @@ export default function PreviewApp({ gratitude = false }: { gratitude?: boolean 
         }}
         onLeaveRoom={() => showToast('프리뷰에서는 연결 해제를 지원하지 않아요.')}
         onGoHome={goHome}
-        onOpenMemoryJar={() => showToast('프리뷰에서는 3D 유리병을 지원하지 않아요.')}
+        onOpenMemoryJar={() => (bookshelf ? (setView('VIEW_COLLECTION'), scrollTop()) : showToast('프리뷰에서는 3D 유리병을 지원하지 않아요.'))}
         onOpenProfile={() => showToast('프리뷰에서는 프로필 편집을 지원하지 않아요.')}
         onOpenSettings={() => showToast('프리뷰에서는 설정을 지원하지 않아요.')}
         roomCode="PREVIEW"
@@ -779,6 +793,25 @@ export default function PreviewApp({ gratitude = false }: { gratitude?: boolean 
                   }}
                 />
               }
+            />
+          )}
+
+          {view === 'VIEW_COLLECTION' && bookshelf && (
+            <PreviewCollection
+              key="collection"
+              shelf={shelf}
+              nowMs={nowMs}
+              timeScale={slowMotion ? 6 : 1}
+              replayCompletionToken={shelfCompletionToken}
+              replayOpenToken={shelfOpenToken}
+              onToast={showToast}
+              onOpenArchive={(book: BookModel) => {
+                setLibrarySection(book.kind === 'DIARY' ? 'DIARY' : book.kind === 'QUESTION' ? 'QUESTION' : gratitude ? 'GRATITUDE' : 'DIARY');
+                const first = shelf.records.filter((r) => r.kind === book.kind && r.monthKey === book.monthKey).sort((a, b) => (a.dateKey < b.dateKey ? -1 : 1))[0];
+                setArchiveFocusKey(book.kind === 'QUESTION' && first ? first.dateKey : null);
+                setView('VIEW_ARCHIVE');
+                scrollTop();
+              }}
             />
           )}
 
@@ -923,6 +956,18 @@ export default function PreviewApp({ gratitude = false }: { gratitude?: boolean 
         handlers={handlers}
         hidden={Boolean(answerEntry) || Boolean(revealEntry) || isMissionOpen || Boolean(composeTarget) || Boolean(revealWeek) || jarOpen}
         gratitude={gratitudePanel}
+        extra={
+          bookshelf ? (
+            <BookshelfPanelSection
+              shelf={shelf}
+              nowMs={nowMs}
+              setNow={(ms) => update((s) => setSimulatedTime(s, ms))}
+              replayCompletion={() => setShelfCompletionToken((n) => n + 1)}
+              replayOpen={() => setShelfOpenToken((n) => n + 1)}
+              openCollection={() => setView('VIEW_COLLECTION')}
+            />
+          ) : undefined
+        }
       />
     </div>
   );
