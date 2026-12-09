@@ -54,3 +54,11 @@ next-env.d.ts
 *.xcodeproj/project.xcworkspace/xcuserdata/
 
 
+
+# daily discovery preview E2E screenshots
+.preview-shots/
+
+# Firebase emulator logs & emulator test build
+firestore-debug.log
+*-debug.log
+/.next-*/

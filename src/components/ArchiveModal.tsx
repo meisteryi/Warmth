@@ -43,6 +43,7 @@ import {
 import { soundEngine } from '@/lib/audio';
 import WarmthHanjaIcon from '@/components/WarmthHanjaIcon';
 import { useLanguage } from '@/lib/i18n';
+import LibrarySectionTabs, { type LibrarySection } from '@/features/daily-discovery/components/LibrarySectionTabs';
 
 interface WarmthStats {
   totalDiaries: number;
@@ -91,6 +92,11 @@ interface ArchiveModalProps {
   initialTab?: 'LIST' | 'REPORT' | 'BOOKLET';
   initialReportMonth?: string;
   isInlineView?: boolean;
+  /** 오늘의 질문 문답집. 주어지면 상단에 '교환일기 | 오늘의 질문' 구분 탭이 생긴다. 기존 교환일기 영역은 변경 없음 */
+  renderQuestionArchive?: (ctx: { openDiaryById: (diaryId: string) => void }) => React.ReactNode;
+  initialSection?: LibrarySection;
+  questionCount?: number;
+  onSectionChange?: (section: LibrarySection) => void;
 }
 
 // 상대방이 보낸 미개봉 비밀 편지는 React State/메모리 레벨에서도 완전히 마스킹 (F12/DevTools 스포일러 원천 차단)
@@ -125,6 +131,10 @@ export default function ArchiveModal({
   initialTab,
   initialReportMonth,
   isInlineView = false,
+  renderQuestionArchive,
+  initialSection,
+  questionCount,
+  onSectionChange,
 }: ArchiveModalProps) {
   const { language, t } = useLanguage();
   // SWR(Stale-While-Revalidate): 메모리 캐시가 있으면 즉시 초기값으로 렌더링
@@ -140,6 +150,27 @@ export default function ArchiveModal({
   const [isLoading, setIsLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'LIST' | 'REPORT' | 'BOOKLET'>(initialTab || 'LIST');
+  const [librarySection, setLibrarySection] = useState<LibrarySection>(
+    renderQuestionArchive && initialSection === 'QUESTION' ? 'QUESTION' : 'DIARY'
+  );
+  const [prevInitialSection, setPrevInitialSection] = useState(initialSection);
+  if (prevInitialSection !== initialSection) {
+    setPrevInitialSection(initialSection);
+    if (renderQuestionArchive && initialSection) setLibrarySection(initialSection);
+  }
+
+  // 문답집에서 연결된 교환일기로 이동 (상대의 미개봉 편지는 열람하지 않고 봉인 화면으로)
+  const openDiaryById = useCallback((diaryId: string) => {
+    const target = diaries.find((d) => d.diaryId === diaryId);
+    if (!target) return;
+    const myUid = getOrCreateUserId();
+    const isMine = isDiaryWrittenByMe(target, currentUserName, myUid, partnerName);
+    if (!isMine && !target.isWaxBroken) {
+      onOpenSealedLetter?.();
+      return;
+    }
+    onSelectDiary(target);
+  }, [diaries, currentUserName, partnerName, onOpenSealedLetter, onSelectDiary]);
   const [selectedReportMonth, setSelectedReportMonth] = useState<string>(initialReportMonth || 'ALL');
   const [recapMap, setRecapMap] = useState<Record<string, MonthlyRecapData>>({});
   const [isGeneratingRecap, setIsGeneratingRecap] = useState(false);
@@ -928,6 +959,24 @@ export default function ArchiveModal({
         </div>
       </div>
 
+      {renderQuestionArchive && (
+        <div className={isInlineView ? 'mb-3' : 'px-3 sm:px-6 pt-3 bg-[#FAF6EE]'}>
+          <LibrarySectionTabs
+            value={librarySection}
+            onChange={(next) => {
+              setLibrarySection(next);
+              onSectionChange?.(next);
+            }}
+            questionCount={questionCount}
+          />
+        </div>
+      )}
+
+      {librarySection === 'QUESTION' && renderQuestionArchive ? (
+        <div className={isInlineView ? 'flex-1 pb-4' : 'flex-1 overflow-y-auto p-4 sm:p-6'} data-testid="library-question-section">
+          {renderQuestionArchive({ openDiaryById })}
+        </div>
+      ) : (<>
       {/* 상단 탭 전환 네비게이션 (인라인 뷰일 때는 세련된 세그먼트 컨트롤 형태) */}
       <div className={`flex overflow-x-auto shrink-0 gap-1.5 sm:gap-2 text-xs font-sans-ui no-print touch-pan-x ${isInlineView
           ? 'p-1.5 bg-stone-200/50 rounded-2xl mb-4 border border-stone-200/60'
@@ -2114,12 +2163,15 @@ export default function ArchiveModal({
         </div>
       )}
 
+      </>)}
+
       {/* 하단 닫기 바 & 달력 인터페이스 (인라인 뷰일 때는 창 윤곽선 없이 자연스러운 하단 바로 렌더링) */}
       <div className={`flex items-center justify-between gap-2 shrink-0 no-print relative ${isInlineView
           ? 'px-2 sm:px-3 py-4 mt-6 border-t border-stone-200/60 bg-transparent'
           : 'px-4 sm:px-5 py-3 pb-[max(env(safe-area-inset-bottom,0px),0.75rem)] border-t border-[#E8DFD3] bg-[#FAF7F2]'
         }`}>
-        {/* 맨 왼쪽: 달력 인터페이스 */}
+        {/* 맨 왼쪽: 달력 인터페이스 (교환일기 영역 전용) */}
+        {librarySection === 'QUESTION' ? <span /> : (
         <div className="relative">
           {isCalendarOpen && (
             <div
@@ -2282,6 +2334,7 @@ export default function ArchiveModal({
             )}
           </div>
         </div>
+        )}
 
         {/* 맨 오른쪽: 닫기 버튼 */}
         <button

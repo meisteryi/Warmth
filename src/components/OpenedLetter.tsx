@@ -22,6 +22,8 @@ interface OpenedLetterProps {
   roomCode?: string;
   onUpdateDiaryReaction?: (diaryId: string, reaction: DiaryReaction | null, diaryTitle?: string) => void | Promise<void>;
   onBlockPartner?: () => void;
+  /** 편지 본문 카드 아래에 붙는 확장 영역 (예: 이날의 발견 답변) */
+  afterLetterSlot?: React.ReactNode;
 }
 
 export default function OpenedLetter({
@@ -34,6 +36,7 @@ export default function OpenedLetter({
   roomCode,
   onUpdateDiaryReaction,
   onBlockPartner,
+  afterLetterSlot,
 }: OpenedLetterProps) {
   const { language, t } = useLanguage();
   const currentUserId = typeof window !== 'undefined' ? getOrCreateUserId() : '';
@@ -721,6 +724,8 @@ export default function OpenedLetter({
           </div>
         </div>
       </div>
+
+      {afterLetterSlot}
 
       {/* 하단 턴 액션 버튼 (iOS 하단 제스처 여백 확보) */}
       <div className="mt-8 mb-6 pb-[max(env(safe-area-inset-bottom,0px),1rem)] flex flex-col sm:flex-row items-center justify-center gap-3 sm:gap-4">

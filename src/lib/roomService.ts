@@ -1,3 +1,5 @@
+import { getDiaryDiscoveryKey } from '@/features/daily-discovery/schedule';
+import { DAILY_QUESTION_ENABLED } from '@/features/daily-discovery/flags';
 import { 
   doc, 
   setDoc, 
@@ -589,6 +591,8 @@ export async function saveDiaryToFirestore(
         ...encryptedDiary,
         authorId: authorUid,
         createdAt: writtenTime,
+        // 오늘의 질문 연결 날짜 (기존 04:00 일기 주기 기준, 이후 날짜 수정과 무관하게 고정)
+        discoveryDateKey: diary.discoveryDateKey || getDiaryDiscoveryKey(Date.parse(writtenTime) || Date.now()),
       });
 
       transaction.update(roomRef, {
@@ -608,6 +612,7 @@ export async function saveDiaryToFirestore(
       transaction.set(diaryRef, {
         ...encryptedDiary,
         createdAt: writtenTime,
+        discoveryDateKey: diary.discoveryDateKey || getDiaryDiscoveryKey(Date.parse(writtenTime) || Date.now()),
       });
       transaction.set(roomRef, {
         roomId: roomCode,
@@ -657,13 +662,14 @@ export async function updateMissionInFirestore(
 export async function unsealDiaryInFirestore(
   roomCode: string,
   diaryId: string
-): Promise<void> {
+): Promise<{ linked: string | null; carryOver: string[] } | null> {
   const diaryRef = doc(db, 'rooms', roomCode, 'diaries', diaryId);
   const roomRef = doc(db, 'rooms', roomCode);
+  const openedAt = new Date().toISOString();
 
   await updateDoc(diaryRef, {
     isWaxBroken: true,
-    openedAt: new Date().toISOString(),
+    openedAt,
   });
 
   // 방 문서에도 실링 해제 시간 업데이트 (상대방 기기에 즉각 실시간 동기화)
@@ -676,6 +682,22 @@ export async function unsealDiaryInFirestore(
 
   // 개봉 상태 갱신 시 캐시 무효화
   invalidateRoomDiariesCache(roomCode);
+
+  // 오늘의 질문: 일기 개봉 순간 연결된 날짜(및 봉인돼 있던 지난 날짜)의 답변 공개. 실패해도 개봉 흐름에는 영향 없음
+  if (!DAILY_QUESTION_ENABLED) return null;
+  try {
+    const snap = await getDoc(diaryRef);
+    const data = snap.data() as { discoveryDateKey?: string; createdAt?: string } | undefined;
+    const { revealDailyQuestionsOnDiaryOpen } = await import('@/features/daily-discovery/firestore');
+    return await revealDailyQuestionsOnDiaryOpen(
+      roomCode,
+      { diaryId, discoveryDateKey: data?.discoveryDateKey ?? null, createdAt: data?.createdAt },
+      openedAt
+    );
+  } catch (err) {
+    console.warn('Daily question reveal skipped:', err);
+    return null;
+  }
 }
 
 // 7. 상대방에게 은은한 노크 전송 (메시지 암호화)

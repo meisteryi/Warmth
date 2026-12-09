@@ -14,6 +14,14 @@ import ArchiveModal from '@/components/ArchiveModal';
 import HomeView from '@/components/HomeView';
 import ProfileEditModal from '@/components/ProfileEditModal';
 import SettingsView from '@/components/SettingsView';
+import {
+  DailyQuestionHomeCard,
+  DailyQuestionLetterSection,
+  DailyQuestionLibrary,
+  DailyQuestionSettings,
+  DAILY_QUESTION_ENABLED,
+} from '@/features/daily-discovery/live/DailyQuestionLive';
+import { getLiveCopy } from '@/features/daily-discovery/copy';
 import dynamic from 'next/dynamic';
 
 const MemoryJarView = dynamic(
@@ -225,6 +233,9 @@ export default function HomePage() {
   const [isArchiveOpen, setIsArchiveOpen] = useState(false);
   const [archiveInitialTab, setArchiveInitialTab] = useState<'LIST' | 'REPORT' | 'BOOKLET' | undefined>(undefined);
   const [archiveInitialMonth, setArchiveInitialMonth] = useState<string | undefined>(undefined);
+  // 서재 구분 탭(교환일기 | 오늘의 질문)과 문답집에서 바로 펼칠 날짜
+  const [archiveInitialSection, setArchiveInitialSection] = useState<'DIARY' | 'QUESTION' | undefined>(undefined);
+  const [archiveQuestionFocus, setArchiveQuestionFocus] = useState<string | null>(null);
   const [isLeaveConfirmOpen, setIsLeaveConfirmOpen] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [userBirthDate, setUserBirthDate] = useState<string>(() => {
@@ -1163,7 +1174,11 @@ export default function HomePage() {
     try {
       const targetRoomCode = activeRoomCode || roomCode;
       if (targetRoomCode) {
-        await unsealDiaryInFirestore(targetRoomCode, diary.diaryId);
+        const reveal = await unsealDiaryInFirestore(targetRoomCode, diary.diaryId);
+        // 오늘의 질문: 이전에 봉인돼 있던 질문들이 함께 공개된 경우 안내
+        if (reveal && reveal.carryOver.length > 0) {
+          showToast(`🔓 ${getLiveCopy('ko').revealedWithCarry(reveal.carryOver.length)}`);
+        }
       }
 
       // 작성자(상대방)에게 실링 왁스 개봉 알림 백그라운드 Web Push 발송
@@ -1435,9 +1450,22 @@ export default function HomePage() {
   };
 
   // 둘만의 서재 뷰 전환 헬퍼 (상단바 고정 인라인 뷰 모드)
+  // 편지 속 '서재 문답집에서 보기' → 서재의 오늘의 질문 영역에서 해당 날짜를 펼친다
+  const handleOpenQuestionArchive = (dateKey: string) => {
+    setArchiveInitialTab(undefined);
+    setArchiveInitialMonth(undefined);
+    setArchiveInitialSection('QUESTION');
+    setArchiveQuestionFocus(dateKey);
+    setSelectedArchiveDiary(null);
+    setUiState('VIEW_ARCHIVE');
+    forceScrollToTop(mainRef.current);
+  };
+
   const handleOpenArchive = (tab?: 'LIST' | 'REPORT' | 'BOOKLET', month?: string) => {
     setArchiveInitialTab(tab);
     setArchiveInitialMonth(month);
+    setArchiveInitialSection(undefined);
+    setArchiveQuestionFocus(null);
     setUiState('VIEW_ARCHIVE');
     forceScrollToTop(mainRef.current);
   };
@@ -1575,6 +1603,14 @@ export default function HomePage() {
               onOpenWriteModal={handleOpenWriteModal}
               onOpenArchive={() => handleOpenArchive()}
               onOpenMonthlyRecap={(monthKey) => handleOpenArchive('REPORT', monthKey)}
+              dailyDiscoverySlot={activeRoomCode ? (
+                <DailyQuestionHomeCard
+                  roomCode={activeRoomCode}
+                  roomData={roomData}
+                  userName={userName}
+                  onToast={showToast}
+                />
+              ) : null}
               onSendKnock={handleSendKnock}
               onOpenSealedLetter={() => {
                 if (!diary) return;
@@ -1662,6 +1698,15 @@ export default function HomePage() {
                 roomCode={activeRoomCode}
                 onUpdateDiaryReaction={handleUpdateDiaryReaction}
                 onBlockPartner={handleLeaveRoom}
+                afterLetterSlot={activeRoomCode ? (
+                  <DailyQuestionLetterSection
+                    roomCode={activeRoomCode}
+                    roomData={roomData}
+                    userName={userName}
+                    diary={selectedArchiveDiary || diary!}
+                    onOpenArchive={handleOpenQuestionArchive}
+                  />
+                ) : null}
               />
             ) : (
               <EmptyDeskView
@@ -1719,6 +1764,25 @@ export default function HomePage() {
               partnerName={partnerName}
               initialTab={archiveInitialTab}
               initialReportMonth={archiveInitialMonth}
+              initialSection={archiveInitialSection}
+              onSectionChange={(next) => {
+                setArchiveInitialSection(next);
+                setArchiveQuestionFocus(null);
+              }}
+              renderQuestionArchive={activeRoomCode && DAILY_QUESTION_ENABLED ? ({ openDiaryById }) => (
+                <DailyQuestionLibrary
+                  roomCode={activeRoomCode}
+                  roomData={roomData}
+                  userName={userName}
+                  focusDateKey={archiveQuestionFocus}
+                  onOpenDiary={(diaryId) => {
+                    // 문답집 → 일기 → 뒤로가기 시 문답집으로 돌아오도록 구분 탭 유지
+                    setArchiveInitialSection('QUESTION');
+                    setArchiveQuestionFocus(null);
+                    openDiaryById(diaryId);
+                  }}
+                />
+              ) : undefined}
               onSelectDiary={(selectedDiary) => {
                 setSelectedArchiveDiary(selectedDiary);
                 setUiState('VIEW_OPENED_DIARY');
@@ -1743,6 +1807,14 @@ export default function HomePage() {
               onLeaveRoom={handleLeaveRoom}
               roomCode={activeRoomCode}
               userName={userName}
+              extraSection={activeRoomCode ? (
+                <DailyQuestionSettings
+                  roomCode={activeRoomCode}
+                  roomData={roomData}
+                  userName={userName}
+                  onToast={showToast}
+                />
+              ) : null}
             />
           )}
 

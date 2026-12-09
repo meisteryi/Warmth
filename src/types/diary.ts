@@ -193,6 +193,8 @@ export interface DiaryData {
   warmthScore?: WarmthScore | null;
   stamp?: WeatherStamp | null;
   reaction?: DiaryReaction | null;
+  /** 오늘의 질문 연결 날짜 (YYYY-MM-DD, 04:00 KST 일기 주기 기준). 이전 일기에는 없을 수 있음 */
+  discoveryDateKey?: string | null;
 }
 
 /**

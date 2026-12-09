@@ -38,6 +38,8 @@ interface SettingsViewProps {
   onLeaveRoom?: () => void;
   roomCode: string;
   userName: string;
+  /** 알림·볼륨 카드 아래에 붙는 추가 설정 영역 (오늘의 질문 설정) */
+  extraSection?: React.ReactNode;
 }
 
 function GlassJarIcon({ className = 'w-4 h-4' }: { className?: string }) {
@@ -65,6 +67,7 @@ export default function SettingsView({
   onLeaveRoom,
   roomCode,
   userName,
+  extraSection,
 }: SettingsViewProps) {
   const { language, setLanguage, t } = useLanguage();
   const [copiedCode, setCopiedCode] = useState(false);
@@ -354,6 +357,8 @@ export default function SettingsView({
             </div>
           </div>
         </div>
+
+        {extraSection}
 
         {/* 6. 사파리 7일 보관 안내 */}
         <div className="px-4 py-3 rounded-2xl border border-amber-200/70 bg-amber-50/50 text-xs text-stone-600 leading-relaxed">
