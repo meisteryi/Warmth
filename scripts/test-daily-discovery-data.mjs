@@ -145,6 +145,28 @@ check('문답집 생성은 원본 기록을 변경하지 않음', JSON.stringify
 const partnerView = A.buildQuestionArchive(days, { myId: 'p', partnerId: 'me' });
 check('상대 시점에서도 내 봉인 답변 비노출', !JSON.stringify(partnerView).includes('내 봉인 답'));
 
+// 공개 규칙 회귀 (12/10 운영 사례)
+{
+  const ms = (k, h, m = 0) => S.kstTimestamp(k, h, m);
+  const ans = (uid, at) => ({ memberId: uid, status: 'SEALED', text: '', photos: [], link: null, sealedAt: new Date(at).toISOString() });
+  const day = (k, answers) => ({ dateKey: k, questionId: 'q', deliveredAt: '', revealedAt: null, revealedByDiaryId: null, answers });
+  const both = day('2026-12-10', { a: ans('a', ms('2026-12-10', 18, 22)), b: ans('b', ms('2026-12-10', 18, 50)) });
+  const one = day('2026-12-10', { a: ans('a', ms('2026-12-10', 18, 22)) });
+  const openMs = ms('2026-12-11', 0, 43);
+  const diary = { diaryId: 'n', discoveryDateKey: '2026-12-09' };
+  check('공개 회귀: 진행 중이어도 두 사람 모두 답했으면 개봉 시 함께 공개', R.selectDaysToRevealOnDiaryOpen([both], diary, openMs).carryOver.join() === '2026-12-10');
+  check('공개 회귀: 진행 중 + 한 사람만 답함 → 공개 안 함 (계속 답할 수 있음)', R.selectDaysToRevealOnDiaryOpen([one], diary, openMs).carryOver.length === 0);
+  check('공개 회귀: 연결된 미개봉 편지가 있으면 이월 안 함', R.selectDaysToRevealOnDiaryOpen([both], diary, openMs, ['2026-12-10']).carryOver.length === 0);
+  const openedN = [{ diaryId: 'n', linkedKey: '2026-12-09', openedAt: new Date(openMs).toISOString() }];
+  check('복구: 두 사람 답변 뒤 개봉된 편지 → 공개 대상', JSON.stringify(R.selectDaysToRecover([both], openedN)) === JSON.stringify([{ dateKey: '2026-12-10', diaryId: 'n' }]));
+  check('복구: 한 사람만 답한 날은 대상 아님', R.selectDaysToRecover([one], openedN).length === 0);
+  check('복구: 답변 전에 개봉된 다른 날 편지는 근거 아님', R.selectDaysToRecover([both], [{ diaryId: 'x', linkedKey: '2026-12-09', openedAt: new Date(ms('2026-12-10', 18, 30)).toISOString() }]).length === 0);
+  check('복구: 그날 연결 편지가 08:00 이후 개봉됐으면 대상', R.selectDaysToRecover([both], [{ diaryId: 'l', linkedKey: '2026-12-10', openedAt: new Date(ms('2026-12-10', 9)).toISOString() }])[0]?.diaryId === 'l');
+  check('복구: 08:00 전 개봉 편지는 근거 아님', R.selectDaysToRecover([both], [{ diaryId: 'l', linkedKey: '2026-12-10', openedAt: new Date(ms('2026-12-10', 7, 55)).toISOString() }]).length === 0);
+  check('복구: 연결된 미개봉 편지가 있으면 보류', R.selectDaysToRecover([both], openedN, ['2026-12-10']).length === 0);
+  check('복구: 이미 공개된 날은 대상 아님', R.selectDaysToRecover([{ ...both, revealedAt: 'x' }], openedN).length === 0);
+}
+
 fs.rmSync(out, { recursive: true, force: true });
 const failed = results.filter((x) => !x).length;
 console.log(`\n결과: ${results.length - failed}/${results.length} 통과`);

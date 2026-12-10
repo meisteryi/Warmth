@@ -48,7 +48,14 @@ import {
   getKstDateKey,
   pickQuestionForDate,
 } from './schedule';
-import { buildDiscoveryAnswer, canAnswerDiscovery, selectDaysToRevealOnDiaryOpen } from './rules';
+import {
+  buildDiscoveryAnswer,
+  canAnswerDiscovery,
+  isFullyAnswered,
+  selectDaysToRecover,
+  selectDaysToRevealOnDiaryOpen,
+  type OpenedDiaryMeta,
+} from './rules';
 import { snapshotQuestion } from './archive';
 import { getDiscoveryQuestion } from './questions';
 
@@ -66,7 +73,8 @@ export interface DailyQuestionDoc {
   questionOpenedAt: Record<string, string>;
   revealedAt: string | null;
   revealedByDiaryId: string | null;
-  revealedVia?: 'DIARY' | 'CARRY_OVER' | null;
+  /** RECOVERED: 이미 개봉된 편지 기준으로 뒤늦게 공개한 경우 (복구) */
+  revealedVia?: 'DIARY' | 'CARRY_OVER' | 'RECOVERED' | null;
 }
 
 /** rooms/{roomCode}/dailyQuestions/{dateKey}/answers/{uid} (본문 암호화) */
@@ -347,6 +355,58 @@ export function createDailyQuestionStore({ db, roomCode, encrypt, decrypt, now =
     return { linked: sel.linked && revealed.includes(sel.linked) ? sel.linked : null, carryOver: sel.carryOver.filter((k) => revealed.includes(k)) };
   }
 
+  /**
+   * 복구: 두 사람이 모두 답했고 공개 근거가 되는 편지가 이미 개봉됐는데도 봉인돼 있는 날짜를 공개한다.
+   * (편지를 연 순간에만 공개를 시도하던 구조라, 그때 조건이 맞지 않았거나 실패하면 다시 시도할 길이 없었다.)
+   * - 두 사람 모두 답한 날만 대상이라 누구의 답변 기회도 빼앗지 않는다.
+   * - 트랜잭션 안에서 다시 확인하고, 이미 공개된 날은 건드리지 않는다 (두 기기가 동시에 실행해도 한 번만).
+   * - 읽기: 미공개 날짜 문서. 대상 후보가 있을 때만 편지 메타데이터를 읽는다. 본문은 읽지 않는다.
+   */
+  async function recoverReveals(nowIso: string = iso()): Promise<string[]> {
+    const unrevealed = await getDocs(query(daysCol, where('revealedAt', '==', null)));
+    const days: DiscoveryDayRecord[] = unrevealed.docs
+      .map((s) => asDay(s.data()))
+      .filter((d): d is DailyQuestionDoc => Boolean(d))
+      .map((d) => ({
+        dateKey: d.dateKey,
+        questionId: d.questionId,
+        deliveredAt: d.deliveredAt,
+        revealedAt: null,
+        revealedByDiaryId: null,
+        answers: Object.fromEntries(
+          Object.entries(d.answerStatus ?? {}).map(([uid, status]) => [
+            uid,
+            { memberId: uid, status, text: '', photos: [], link: null, sealedAt: d.answeredAt?.[uid] ?? '' },
+          ])
+        ),
+      }))
+      .filter((d) => isFullyAnswered(d));
+    if (days.length === 0) return [];
+
+    const diarySnaps = await getDocs(collection(db, 'rooms', roomCode, 'diaries'));
+    const opened: OpenedDiaryMeta[] = [];
+    const pending: string[] = [];
+    for (const s of diarySnaps.docs) {
+      const v = s.data() as { isWaxBroken?: boolean; openedAt?: string; discoveryDateKey?: string; createdAt?: string };
+      const linkedKey = v.discoveryDateKey ?? (v.createdAt ? getDiaryDiscoveryKey(Date.parse(v.createdAt)) : null);
+      if (v.isWaxBroken && v.openedAt) opened.push({ diaryId: s.id, linkedKey, openedAt: v.openedAt });
+      else if (!v.isWaxBroken && linkedKey) pending.push(linkedKey);
+    }
+    const targets = selectDaysToRecover(days, opened, pending);
+    const revealed: string[] = [];
+    for (const t of targets) {
+      const done = await runTransaction(db, async (tx) => {
+        const snap = await tx.get(dayRef(t.dateKey));
+        const d = asDay(snap.data());
+        if (!d || d.revealedAt || Object.keys(d.answerStatus ?? {}).length < 2) return false;
+        tx.update(dayRef(t.dateKey), { revealedAt: nowIso, revealedByDiaryId: t.diaryId, revealedVia: 'RECOVERED' });
+        return true;
+      });
+      if (done) revealed.push(t.dateKey);
+    }
+    return revealed;
+  }
+
   /** 하루치 기록을 화면용으로 (내 답변 + 공개된 경우 상대 답변 본문 포함) */
   async function hydrateDay(d: DailyQuestionDoc, members: CoupleMembers): Promise<DiscoveryDayRecord> {
     const [mine, partner] = await Promise.all([
@@ -421,6 +481,7 @@ export function createDailyQuestionStore({ db, roomCode, encrypt, decrypt, now =
     loadAnswer,
     submitAnswer,
     revealForDiaryOpen,
+    recoverReveals,
     hydrateDay,
     loadAllDays,
     setQuestionPrefs,

@@ -69,6 +69,11 @@ export function revealDiscoveryOnDiaryOpen(
   return { ...day, revealedAt: openedAtIso, revealedByDiaryId: diary.diaryId };
 }
 
+/** 두 사람 모두 답(봉인 또는 건너뛰기)했는지. 답변 상태는 방 멤버(최대 2명)별로 하나씩만 기록된다. */
+export function isFullyAnswered(day: Pick<DiscoveryDayRecord, 'answers'> | null | undefined): boolean {
+  return Object.keys(day?.answers ?? {}).length >= 2;
+}
+
 export interface RevealSelection {
   /** 개봉한 일기에 직접 연결된 날짜 */
   linked: string | null;
@@ -80,7 +85,7 @@ export interface RevealSelection {
  * 일기 개봉 시 함께 공개할 날짜를 고른다 (순수 함수).
  * - linked: 일기에 연결된 날짜 (질문이 이미 도착한 경우만)
  * - carryOver: 아직 공개되지 않은 지난 날짜 중 답변이 하나 이상 있고, 아직 개봉되지 않은 일기가 연결돼 있지 않은 날
- *   (오늘 진행 중인 질문은 제외: 아직 답할 수 있어야 하므로)
+ *   (오늘 진행 중인 질문은 제외: 아직 답할 수 있어야 하므로. 단 두 사람이 모두 답한 경우는 포함)
  */
 export function selectDaysToRevealOnDiaryOpen(
   days: DiscoveryDayRecord[],
@@ -100,7 +105,8 @@ export function selectDaysToRevealOnDiaryOpen(
       linked = d.dateKey;
       continue;
     }
-    if (d.dateKey >= activeKey) continue;
+    // 진행 중인 날은 아직 답할 수 있어야 하므로 제외한다. 단, 두 사람이 이미 모두 답했다면 더 답할 사람이 없으므로 포함한다.
+    if (d.dateKey >= activeKey && !isFullyAnswered(d)) continue;
     if (pending.has(d.dateKey)) continue;
     const hasAnswer = Object.values(d.answers ?? {}).some((a) => a?.status === 'SEALED');
     if (hasAnswer) carryOver.push(d.dateKey);
@@ -186,4 +192,53 @@ export function buildDiscoveryAnswer(
     link: draft.link,
     sealedAt: nowIso,
   };
+}
+
+export interface OpenedDiaryMeta {
+  diaryId: string;
+  /** 연결된 질문 날짜 (04:00 일기 주기 기준) */
+  linkedKey: string | null;
+  /** 개봉 시각 (ISO) */
+  openedAt: string;
+}
+
+export interface RecoverTarget {
+  dateKey: string;
+  diaryId: string;
+}
+
+/**
+ * 복구: 이미 개봉된 편지가 있는데도 공개되지 않은 날짜를 찾는다 (순수 함수).
+ * 두 사람이 모두 답한 날만 대상이다. 그래서 공개해도 누군가의 답변 기회를 빼앗지 않는다.
+ * 일기 개봉 시 공개 규칙(selectDaysToRevealOnDiaryOpen)을 그대로 따른다:
+ * - 그날에 연결된 편지가 질문 도착(08:00) 이후 개봉됐거나,
+ * - 두 사람이 모두 답한 뒤 다른 편지가 개봉됐고, 그날에 연결된 개봉 전 편지가 없을 때.
+ * 질문 도착 전에 개봉된 편지는 공개 근거가 되지 않는다.
+ */
+export function selectDaysToRecover(
+  days: DiscoveryDayRecord[],
+  opened: OpenedDiaryMeta[],
+  pendingDiaryDateKeys: Iterable<string> = []
+): RecoverTarget[] {
+  const pending = new Set(pendingDiaryDateKeys);
+  const out: RecoverTarget[] = [];
+  for (const d of days) {
+    if (!d || d.revealedAt || !isFullyAnswered(d)) continue;
+    const arrival = getDiscoveryArrivalMs(d.dateKey);
+    const lastAnswerMs = Math.max(
+      ...Object.values(d.answers).map((a) => {
+        const t = Date.parse(a?.sealedAt ?? '');
+        return Number.isFinite(t) ? t : Number.POSITIVE_INFINITY;
+      })
+    );
+    const valid = opened
+      .map((o) => ({ ...o, ms: Date.parse(o.openedAt) }))
+      .filter((o) => Number.isFinite(o.ms) && o.ms >= arrival)
+      .sort((a, b) => a.ms - b.ms);
+    const linked = valid.find((o) => o.linkedKey === d.dateKey);
+    const after = pending.has(d.dateKey) ? undefined : valid.find((o) => o.ms >= lastAnswerMs);
+    const pick = linked ?? after;
+    if (pick) out.push({ dateKey: d.dateKey, diaryId: pick.diaryId });
+  }
+  return out.sort((a, b) => a.dateKey.localeCompare(b.dateKey));
 }

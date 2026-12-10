@@ -168,6 +168,15 @@ function DailyQuestionHomeCardInner({
   }, [members, notifyPref, lang]);
 
   const { record, failed } = useLiveDay(store, members, cycleKey);
+  // 복구: 편지는 이미 열었는데 봉인돼 있는 질문(두 사람 모두 답한 날)을 공개한다.
+  // 앱을 열 때, 그리고 오늘 질문에 두 번째 답이 들어왔을 때 한 번씩 확인한다. 실패해도 화면에는 영향 없음.
+  const answeredCount = record ? Object.keys(record.answers).length : 0;
+  const recoverFor = members?.myId ?? null;
+  useEffect(() => {
+    if (!store || !recoverFor) return;
+    store.recoverReveals().catch((e) => console.warn('[DailyQuestion] reveal recovery skipped:', e));
+  }, [store, recoverFor, answeredCount]);
+
   const entry: DiscoveryDayEntry | null = useMemo(() => {
     const question = resolveDayQuestion(record);
     return record && question ? { day: record, question } : null;
