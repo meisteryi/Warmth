@@ -83,6 +83,17 @@ match /rooms/{roomId}/photos/{file} {
    - 예상 충돌은 `MemoryJarView.tsx` 한 파일이다.
    - PR #2는 prop 3개와 책장 버튼을, 이 브랜치는 구슬 옵션 한 줄과 최신 달 선택을 바꾼다. 서로 다른 줄이다.
    - 2026-12-10 기준 `git merge-tree`로 PR #2 head(67b0acc)와 main 모두 충돌 없음을 확인했다.
+   - **PR #2 병합 뒤 반드시 직접 다시 확인할 것. GitHub가 base를 main으로 자동으로 바꿔 준다고 가정하지 않는다.**
+     - 이 PR은 base가 `feature/journal-integration`인 스택 PR로 열려 있다.
+     - base 브랜치가 지워지지 않았거나, squash · rebase로 병합되었거나, 저장소 설정이 다르면 base가 그대로 남는다. 그러면 PR이 이미 병합된 브랜치를 가리키거나 PR #2 커밋을 중복으로 보여 줄 수 있다.
+   - 확인 · 조치 순서:
+     1. PR 화면이나 `gh pr view <번호> --json baseRefName,mergeable,mergeStateStatus`로 base를 확인한다. main이 아니면 PR 편집에서 base를 `main`으로 직접 바꾼다.
+     2. `git fetch origin && git merge-tree --write-tree origin/main origin/feature/memory-orbs`로 최신 main과의 충돌 여부를 확인한다.
+     3. 최신 main을 `feature/memory-orbs`에 병합(또는 rebase)한다. 충돌이 나면 PR #2 · 보안 개선 쪽 변경과 구슬 쪽 변경을 모두 살린다.
+     4. 그 뒤 PR의 변경 파일 목록에 구슬 관련 파일만 남았는지 본다. PR #2나 보안 작업 커밋이 섞여 있으면 안 된다.
+   - 보안 개선 작업이 `MemoryJarView.tsx`의 일기 로딩 · 봉인 처리나 사진 업로드(`imageUtils.ts`) 경로를 바꿨다면 아래 두 가지를 다시 확인한다.
+     - 봉인 마스킹(`photos: []`, `sealed: true`)
+     - 썸네일 업로드(`uploadThumbnail`)
 3. 통합 뒤 아래 검증을 다시 돌린다.
 4. (선택) Storage CORS를 설정하고 썸네일 쓰기 규칙을 확인한다.
 5. Vercel 미리보기 배포를 iPhone에서 확인한 뒤 운영으로 승격한다.
