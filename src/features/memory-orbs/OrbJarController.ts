@@ -49,6 +49,9 @@ export interface OrbStats {
   photoBytes: number;
   /** 병 속 구슬용 썸네일 아틀라스에 올라간 사진 수 */
   atlasPhotos: number;
+  /** 아틀라스를 썸네일로 채운 수 / 원본을 줄여 채운 수 */
+  atlasThumbs: number;
+  atlasOriginals: number;
   /** 병 속 구슬 중 사진이 연결된 수 */
   fieldPhotos: number;
   phase: OrbPhase;
@@ -193,6 +196,11 @@ export class OrbJarController {
   setPhotoResolver(r: PhotoResolver | undefined) {
     this.photos.resolver = r;
     this.atlas.resolver = r;
+  }
+
+  /** 병 속 구슬용 썸네일 주소 찾기 (없으면 원본을 줄여 씀). 꺼낸 구슬은 항상 원본 */
+  setThumbResolver(r: ((url: string) => Promise<string | null>) | undefined) {
+    this.atlas.thumbResolver = r;
   }
 
   // ───────── 병 속 사진 (썸네일 아틀라스) ─────────
@@ -858,6 +866,8 @@ export class OrbJarController {
       photoTextures: this.photos.size,
       photoBytes: this.photos.bytes + (this.atlas.loadedCount ? this.atlas.bytes : 0),
       atlasPhotos: this.atlas.loadedCount,
+      atlasThumbs: this.atlas.counts.thumb,
+      atlasOriginals: this.atlas.counts.original,
       fieldPhotos: this.fieldPhotoCount,
       phase: this.phase,
       selectReadyMs: this.lastSelectReady,

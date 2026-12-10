@@ -218,6 +218,18 @@ function check(name, ok, detail = '') {
   check('모든 디자인이 같은 조절값 키', designs.ORB_DESIGN_IDS.every((id) => Object.keys(designs.tuningOf(id)).sort().join() === Object.keys(c1).sort().join()));
 }
 
+// 9) 운영 확정값 (사용자 iPhone 튜닝) · 썸네일 경로 규칙
+{
+  const designs = await imp('src/features/memory-orbs/designs.ts');
+  const want = { clarity: 0.15, rough: 0.15, ior: 1.54, irid: 0.64, core: 1.25, density: 0.74, stars: 0.27, starSize: 1.0, twinkle: 1.6, flow: 0.5, glow: 1.1, env: 1.0, opal: 0.13, ribbon: 0.97, nebula: 1.29, sat: 1.3, through: 0.62, jarOpacity: 0.5, gloss: 1.0, clear: 0.81, glint: 1.0, photo: 0.88 };
+  const c3 = designs.tuningOf('C3');
+  const diff = Object.keys(want).filter((k) => c3[k] !== want[k]);
+  check('운영 기본 = C3 · 사용자 확정값 22개 정확히 일치', designs.DEFAULT_ORB_DESIGN === 'C3' && diff.length === 0 && Object.keys(c3).length === 22, diff.join(','));
+  const tp = await imp('src/lib/photoThumbPath.ts');
+  check('썸네일 경로: 원본 → _t.jpg', tp.thumbPathFor('rooms/612345/photos/photo_1_abc.jpg') === 'rooms/612345/photos/photo_1_abc_t.jpg');
+  check('썸네일 경로: 이미 썸네일 · 다른 폴더는 대상 아님', tp.thumbPathFor('rooms/612345/photos/photo_1_abc_t.jpg') === null && tp.thumbPathFor('rooms/612345/gratitude/x.jpg') === null && tp.thumbPathFor('users/a/photos/x.jpg') === null);
+}
+
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} 통과`);
 process.exit(failed.length ? 1 : 0);

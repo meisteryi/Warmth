@@ -15,6 +15,7 @@ import { PHOTO_MODE_LABEL, type PhotoMode } from '@/features/memory-orbs/render/
 import type { OrbBackdrop } from '@/features/memory-orbs/render/orbMaterial';
 import { resetLedger } from '@/features/memory-orbs/birthLedger';
 import { renderSamplePhoto } from './samplePhotos';
+import { previewThumbResolver } from './realPhotos';
 import { SCENARIOS, buildScenario, monthLabel, toPieces, type ScenarioId } from './scenarios';
 import { Chip, Row } from './ui';
 
@@ -117,7 +118,7 @@ export default function JarView({ design, tunings, onTuning, backdrop }: Props) 
   }, []);
 
   const orb = useMemo<OrbCanvasOptions>(
-    () => ({ tuning, backdrop, photoMode, speed, reducedMotion: reduced, scope, photoResolver: samplePhotoResolver, legacyMarble: legacy, forceTier, autoBirth, onController }),
+    () => ({ tuning, backdrop, photoMode, speed, reducedMotion: reduced, scope, photoResolver: samplePhotoResolver, thumbResolver: previewThumbResolver, legacyMarble: legacy, forceTier, autoBirth, onController }),
     [tuning, backdrop, photoMode, speed, reduced, scope, legacy, forceTier, autoBirth, onController]
   );
   const options = useMemo(() => ({ autoRotate: false, enableSunlightParticles: false, enableGyroscope: false, isCorkOpen: isLatest, itemStyle: 'marble' as const }), [isLatest]);

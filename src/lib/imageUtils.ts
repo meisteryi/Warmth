@@ -1,5 +1,6 @@
 import { storage } from './firebase';
 import { ref, uploadString, getDownloadURL } from 'firebase/storage';
+import { PHOTO_THUMB_MAX, PHOTO_THUMB_SUFFIX } from './photoThumbPath';
 
 /**
  * 클라이언트 사이드 이미지 압축 및 리사이징 결과
@@ -184,6 +185,19 @@ export async function compressDataUrl(
   });
 }
 
+/** 기억구슬 썸네일: 긴 변 256px JPEG, 경로 = 원본 경로 + `_t` (rooms/{roomCode}/photos/{photoId}_t.jpg) */
+
+async function uploadThumbnail(roomCode: string, photoId: string, dataUrl: string): Promise<void> {
+  try {
+    if (!storage || typeof document === 'undefined') return;
+    const thumb = await compressDataUrl(dataUrl, PHOTO_THUMB_MAX, PHOTO_THUMB_MAX, 0.72, `${photoId}${PHOTO_THUMB_SUFFIX}.jpg`);
+    // 새 사진마다 새 photoId 이므로 기존 파일을 덮어쓰지 않는다
+    await uploadString(ref(storage, `rooms/${roomCode}/photos/${photoId}${PHOTO_THUMB_SUFFIX}.jpg`), thumb.dataUrl, 'data_url');
+  } catch (err) {
+    console.warn('Thumbnail upload skipped:', err);
+  }
+}
+
 /**
  * Firebase Storage 업로드 시도 (1.5초 타임아웃 적용하여 무한 대기 방지, 실패 시 즉시 초경량 압축 dataUrl 반환)
  */
@@ -200,7 +214,11 @@ export async function uploadPhotoIfPossible(roomCode: string, dataUrl: string): 
 
     const uploadTask = (async () => {
       await uploadString(storageRef, dataUrl, 'data_url');
-      return await getDownloadURL(storageRef);
+      const url = await getDownloadURL(storageRef);
+      // 기억구슬용 작은 썸네일을 같은 폴더에 따로 저장 (원본과 같은 Storage 규칙 적용).
+      // 원본 저장이 끝난 뒤 백그라운드로만 — 실패해도 일기 저장 · 원본에는 영향 없음 (구슬은 원본으로 대체)
+      void uploadThumbnail(roomCode, photoId, dataUrl);
+      return url;
     })();
 
     // 2.5초 타임아웃: 스토리지 권한 오류나 재시도로 무한 대기하는 현상을 차단

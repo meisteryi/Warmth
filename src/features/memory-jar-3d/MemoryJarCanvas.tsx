@@ -46,6 +46,8 @@ export interface OrbCanvasOptions {
   /** 탄생 장부 · 최근 꺼낸 기억 범위 (방 코드) */
   scope?: string;
   photoResolver?: PhotoResolver;
+  /** 병 속 구슬용 썸네일 주소 (운영: Storage `_t.jpg`, 없으면 null → 원본) */
+  thumbResolver?: (url: string) => Promise<string | null>;
   /** 프리뷰 비교용: 기존 구슬(리뉴얼 전) */
   legacyMarble?: boolean;
   forceTier?: number | null;
@@ -342,6 +344,7 @@ export const MemoryJarCanvas = forwardRef<MemoryJarCanvasHandle, MemoryJarCanvas
       ctrl.reducedMotion = o?.reducedMotion ?? prefersReduced.current;
       if (o?.photoMode) ctrl.setPhotoMode(o.photoMode);
       ctrl.setPhotoResolver(o?.photoResolver);
+      ctrl.setThumbResolver(o?.thumbResolver);
       ctrl.onPhase = (p) => setOrbPhase(p);
       ctrl.onCard = (rec, visible) => {
         if (rec && visible) {
@@ -440,6 +443,7 @@ export const MemoryJarCanvas = forwardRef<MemoryJarCanvasHandle, MemoryJarCanvas
       ctrl.speed = orb.speed ?? 1;
       ctrl.reducedMotion = orb.reducedMotion ?? prefersReduced.current;
       ctrl.setPhotoResolver(orb.photoResolver);
+      ctrl.setThumbResolver(orb.thumbResolver);
       const q = qualityRef.current;
       if (q && (orb.forceTier ?? null) !== q.forced) q.force(orb.forceTier ?? null);
     }, [orb]);
@@ -1287,7 +1291,7 @@ const Jar2DFallbackView: React.FC<Jar2DFallbackViewProps> = ({
   };
 
   return (
-    <div className="relative w-full h-full flex flex-col items-center justify-center overflow-hidden p-6">
+    <div data-testid="jar-2d-fallback" className="relative w-full h-full flex flex-col items-center justify-center overflow-hidden p-6">
       {/* 우측 상단 따스한 오후 햇살 은은한 앰비언트 (파티클 제거) */}
       <div className="absolute -top-12 -right-12 w-80 h-80 rounded-full bg-gradient-to-br from-amber-200/25 via-amber-400/10 to-transparent blur-3xl pointer-events-none" />
 

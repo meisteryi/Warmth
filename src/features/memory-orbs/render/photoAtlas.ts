@@ -29,6 +29,13 @@ export class PhotoAtlas {
   readonly cell: number;
   readonly capacity = GRID * GRID;
   resolver?: PhotoResolver;
+  /**
+   * 원본 주소 → 작은 썸네일 주소 (없으면 null). 썸네일이 있으면 그것만 받고, 없거나 실패하면 원본을 받아 줄인다.
+   * 운영: Storage SDK 로 같은 권한 규칙 아래에서 확인 (src/lib/photoThumbs.ts)
+   */
+  thumbResolver?: (url: string) => Promise<string | null>;
+  /** 요청 통계 (테스트 · HUD) */
+  readonly counts = { thumb: 0, original: 0, failed: 0 };
   /** 사진이 아틀라스에 올라가 구슬에 쓸 수 있게 됨 */
   onReady?: (urls: string[]) => void;
   /** 칸을 비움 → 이 사진을 쓰던 구슬은 연결 해제 */
@@ -110,9 +117,20 @@ export class PhotoAtlas {
   }
 
   private async loadOne(url: string) {
-    const src = await fetchImageSource(url, this.resolver).catch(() => null);
+    let src: CanvasImageSource | null = null;
+    const thumbUrl = this.thumbResolver ? await this.thumbResolver(url).catch(() => null) : null;
+    if (this.disposed) return;
+    if (thumbUrl) {
+      src = await fetchImageSource(thumbUrl, this.resolver).catch(() => null);
+      if (src) this.counts.thumb++;
+    }
+    if (!src && !this.disposed) {
+      src = await fetchImageSource(url, this.resolver).catch(() => null);
+      if (src) this.counts.original++;
+    }
     if (this.disposed) return;
     if (!src) {
+      this.counts.failed++;
       this.failed.add(url);
       return;
     }

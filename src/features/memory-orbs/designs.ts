@@ -82,7 +82,8 @@ export const ORB_DESIGNS: Record<OrbDesignId, OrbDesign> = {
     name: '기억을 담은 보석',
     en: 'Living Memory · Jewel',
     summary: 'C2 + 병 속에서도 은은히 비치는 일기 사진 · 표면과 내부가 구분되는 영롱한 반짝임',
-    tuning: { clarity: 0.92, rough: 0.01, ior: 1.52, irid: 0.5, core: 1.25, density: 0.74, stars: 0.4, starSize: 1.0, twinkle: 0.85, flow: 0.5, glow: 1.1, env: 1.0, opal: 0.0, ribbon: 0.6, nebula: 1.05, sat: 1.12, through: 0.62, jarOpacity: 0.5, gloss: 1.0, clear: 0.85, glint: 1.0, photo: 0.88 },
+    // 사용자가 iPhone 프리뷰에서 직접 조정해 확정한 운영 값 (2026-12-10). 임의로 바꾸지 말 것
+    tuning: { clarity: 0.15, rough: 0.15, ior: 1.54, irid: 0.64, core: 1.25, density: 0.74, stars: 0.27, starSize: 1.0, twinkle: 1.6, flow: 0.5, glow: 1.1, env: 1.0, opal: 0.13, ribbon: 0.97, nebula: 1.29, sat: 1.3, through: 0.62, jarOpacity: 0.5, gloss: 1.0, clear: 0.81, glint: 1.0, photo: 0.88 },
   },
 };
 
@@ -119,6 +120,6 @@ export function tuningOf(id: OrbDesignId): OrbTuning {
 }
 
 /**
- * 앱 기본 디자인 — C 계열 확정. C1/C2/C3 중 최종안은 사용자가 iPhone 프리뷰에서 결정 (그 전까지 C3 를 임시 기본값으로)
+ * 운영 디자인 = C3 (사용자 최종 확정, 2026-12-10). C1 · C2 는 프리뷰 비교 · 향후 디자인 수정용으로만 남겨 둔다.
  */
 export const DEFAULT_ORB_DESIGN: OrbDesignId = 'C3';
