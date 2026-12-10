@@ -7,7 +7,7 @@ import { ORB_DESIGNS, ORB_DESIGN_IDS, type OrbDesignId, type OrbTuning } from '@
 import { MOOD_PALETTES, ORB_MOODS, type OrbMood } from '@/features/memory-orbs/palette';
 import { PHOTO_MODE_LABEL, type PhotoMode } from '@/features/memory-orbs/render/HeroOrb';
 import type { OrbBackdrop } from '@/features/memory-orbs/render/orbMaterial';
-import { SAMPLE_PHOTOS, renderSamplePhoto } from './samplePhotos';
+import { PREVIEW_PHOTOS, PREVIEW_PHOTO_BY_ID } from './realPhotos';
 import { Chip, Row } from './ui';
 
 declare global {
@@ -17,7 +17,7 @@ declare global {
 }
 
 const LAYOUTS: { id: GalleryLayout; label: string }[] = [
-  { id: 'compare', label: 'A/B/C 나란히' },
+  { id: 'compare', label: 'C1/C2/C3 나란히' },
   { id: 'moods', label: '감정별 전체' },
   { id: 'siblings', label: '같은 감정 · 고유성' },
   { id: 'single', label: '확대 · 회전' },
@@ -42,7 +42,10 @@ export default function GalleryView({
   const [paused, setPaused] = useState(false);
   const [az, setAz] = useState(55);
   const [el, setEl] = useState(40);
-  const [photo, setPhoto] = useState<string>('none');
+  const [photo, setPhoto] = useState<string>(() => {
+    const g = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('gphoto') : null;
+    return g && (g === 'none' || PREVIEW_PHOTO_BY_ID.has(g)) ? g : 'couple-bench';
+  });
   const [photoMode, setPhotoMode] = useState<PhotoMode>('C');
   const [reveal, setReveal] = useState(1);
   const [variant, setVariant] = useState(1);
@@ -89,20 +92,31 @@ export default function GalleryView({
   useEffect(() => {
     const s = sceneRef.current;
     if (!s) return;
-    texRef.current?.dispose();
-    texRef.current = null;
-    if (photo === 'none') {
+    let cancelled = false;
+    const meta = photo === 'none' ? null : PREVIEW_PHOTO_BY_ID.get(photo);
+    if (!meta) {
       s.setPhoto(null, 1, photoMode);
+      texRef.current?.dispose();
+      texRef.current = null;
       return;
     }
-    const c = renderSamplePhoto(photo, 768);
-    if (!c) return;
-    const t = new THREE.CanvasTexture(c);
-    t.colorSpace = THREE.SRGBColorSpace;
-    t.minFilter = THREE.LinearMipmapLinearFilter;
-    t.generateMipmaps = true;
-    texRef.current = t;
-    s.setPhoto(t, c.width / c.height, photoMode);
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => {
+      if (cancelled) return;
+      const t = new THREE.Texture(img);
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.minFilter = THREE.LinearMipmapLinearFilter;
+      t.generateMipmaps = true;
+      t.needsUpdate = true;
+      s.setPhoto(t, img.naturalWidth / img.naturalHeight, photoMode);
+      texRef.current?.dispose();
+      texRef.current = t;
+    };
+    img.src = meta.src;
+    return () => {
+      cancelled = true;
+    };
   }, [photo, photoMode]);
 
   return (
@@ -134,7 +148,7 @@ export default function GalleryView({
         )}
         {layout === 'moods' && (
           <div className={`pointer-events-none absolute top-2 inset-x-0 text-center text-[10px] ${backdrop === 'night' ? 'text-amber-100/70' : 'text-stone-500'}`}>
-            {ORB_MOODS.map((m) => MOOD_PALETTES[m].symbol).join('  ')} · 행: A / B / C
+            {ORB_MOODS.map((m) => MOOD_PALETTES[m].symbol).join('  ')} · 행: C1 / C2 / C3
           </div>
         )}
       </div>
@@ -165,20 +179,20 @@ export default function GalleryView({
           <label className="flex items-center gap-1">조명 방위 <input type="range" min={-90} max={90} value={az} onChange={(e) => setAz(+e.target.value)} /></label>
           <label className="flex items-center gap-1">고도 <input type="range" min={0} max={85} value={el} onChange={(e) => setEl(+e.target.value)} /></label>
         </Row>
+        <Row>
+          <Chip on={photo === 'none'} onClick={() => setPhoto('none')}>사진 없음</Chip>
+          {PREVIEW_PHOTOS.map((p) => (
+            <Chip key={p.id} on={photo === p.id} onClick={() => setPhoto(p.id)}>{p.label}</Chip>
+          ))}
+        </Row>
         {(layout === 'compare' || layout === 'single') && (
           <>
-            <Row>
-              <Chip on={photo === 'none'} onClick={() => setPhoto('none')}>사진 없음</Chip>
-              {SAMPLE_PHOTOS.map((p) => (
-                <Chip key={p.id} on={photo === p.id} onClick={() => setPhoto(p.id)}>{p.label}</Chip>
-              ))}
-            </Row>
             {photo !== 'none' && (
               <Row>
                 {(['A', 'B', 'C', 'D'] as PhotoMode[]).map((m) => (
                   <Chip key={m} on={photoMode === m} onClick={() => setPhotoMode(m)}>{PHOTO_MODE_LABEL[m]}</Chip>
                 ))}
-                <label className="flex items-center gap-1">공개 <input type="range" min={0} max={1} step={0.01} value={reveal} onChange={(e) => setReveal(+e.target.value)} /></label>
+                <label className="flex items-center gap-1">공개 (0 = 병 속 · 1 = 꺼냄) <input type="range" min={0} max={1} step={0.01} value={reveal} onChange={(e) => setReveal(+e.target.value)} /></label>
               </Row>
             )}
           </>

@@ -65,7 +65,14 @@ function check(name, ok, detail = '') {
   check('혼합 시나리오에 봉인 편지 존재', sealed.length > 0, `${sealed.length}개`);
   check('봉인 편지: 제목 · 사진 URL · 감정 없음', sealed.every((r) => r.title === '' && r.photoUrl === undefined && r.photoCount === 0 && r.mood === 'sealed'));
   const json = JSON.stringify(sealed);
-  check('봉인 편지 레코드 직렬화에 원래 제목 · 사진 흔적 없음', !/sample:|비밀|붕어빵|노을/.test(json));
+  check('봉인 편지 레코드 직렬화에 원래 제목 · 사진 흔적 없음', !/sample:|\.jpg|비밀|붕어빵|노을/.test(json));
+  check('봉인 편지: 사진 목록 없음 (photoUrls)', sealed.every((r) => r.photoUrls === undefined));
+  const multi = recs.filter((r) => !r.sealed && (r.photoUrls?.length ?? 0) > 1);
+  check('여러 장 기록: 대표 사진 = 첫 장 · 최대 5장', multi.length > 0 && multi.every((r) => r.photoUrl === r.photoUrls[0] && r.photoUrls.length <= records.MAX_ORB_PHOTOS), `${multi.length}개`);
+  check('가짜 원본 사진을 가진 봉인 조각 → 레코드에 사진 없음', (() => {
+    const r = records.orbRecordFromPiece({ id: 'x', title: '비밀', date: '', authorName: 'a', photoUrl: 'https://x/p.jpg', sealed: true, diary: { photos: ['https://x/p.jpg', 'https://x/q.jpg'] } });
+    return r.photoUrl === undefined && r.photoUrls === undefined && r.photoCount === 0;
+  })());
   check('열린 기록은 감정 · 제목 유지', recs.filter((r) => !r.sealed).every((r) => r.title.length > 0));
   const dup = records.dedupeRecords([...recs, ...recs.slice(0, 5)]);
   check('같은 diaryId 중복 → 구슬 하나', dup.length === recs.length);
@@ -194,10 +201,21 @@ function check(name, ok, detail = '') {
   const all = ['one', 'five', 'thirty', 'mixed', 'hundred', 'y365', 'year'].flatMap((id) => scen.buildScenario(id, now));
   const authors = new Set(all.map((d) => d.diary.authorId));
   check('프리뷰는 가상 커플(지우 · 하린)만', [...authors].every((a) => a.startsWith('uid_preview_')), [...authors].join(','));
-  check('사진은 프리뷰 샘플만 (외부 URL 없음)', all.every((d) => d.diary.photos.every((p) => p.startsWith('sample:'))));
+  check('사진은 프리뷰 번들 사진만 (외부 URL 없음)', all.every((d) => d.diary.photos.every((p) => /\/photos\/[a-z-]+\.jpg$/.test(p) && !/^https?:/.test(p))));
+  const withPhoto = all.filter((d) => d.diary.photos.length > 0).length / all.length;
+  check('사진 있는 기록 비율 (실제 앱과 비슷하게 40~75%)', withPhoto > 0.4 && withPhoto < 0.75, `${Math.round(withPhoto * 100)}%`);
   const year = scen.buildScenario('year', now);
   check('1년 시나리오: 12~13개 월별 병', new Set(year.map((d) => d.monthKey)).size >= 12);
   check('시나리오 개수', scen.buildScenario('y365', now).length === 365 && scen.buildScenario('empty', now).length === 0);
+}
+
+// 8) 디자인 C1/C2/C3: C1 은 기존 C 그대로 (새 효과 0), C3 만 병 속 사진 투영
+{
+  const designs = await imp('src/features/memory-orbs/designs.ts');
+  const c1 = designs.tuningOf('C1');
+  check('C1 = 기존 C (광택 · 맑음 · 반짝임 · 사진 투영 0)', c1.gloss === 0 && c1.clear === 0 && c1.glint === 0 && c1.photo === 0);
+  check('C2 는 사진 투영 없음 · C3 만 투영', designs.tuningOf('C2').photo === 0 && designs.tuningOf('C3').photo > 0);
+  check('모든 디자인이 같은 조절값 키', designs.ORB_DESIGN_IDS.every((id) => Object.keys(designs.tuningOf(id)).sort().join() === Object.keys(c1).sort().join()));
 }
 
 const failed = results.filter((r) => !r.ok);

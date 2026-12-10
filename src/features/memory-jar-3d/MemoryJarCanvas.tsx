@@ -190,6 +190,7 @@ export const MemoryJarCanvas = forwardRef<MemoryJarCanvasHandle, MemoryJarCanvas
     } | null>(null);
     const [orbPhase, setOrbPhase] = useState<OrbPhase>('idle');
     const [orbPhoto, setOrbPhoto] = useState<PhotoStatus>('none');
+    const [orbPhotoIdx, setOrbPhotoIdx] = useState<{ index: number; count: number }>({ index: 0, count: 0 });
     const [orbCardTop, setOrbCardTop] = useState(0);
     const [orbCount, setOrbCount] = useState(0);
     const pendingBirthRef = useRef<string | null>(null);
@@ -350,6 +351,7 @@ export const MemoryJarCanvas = forwardRef<MemoryJarCanvasHandle, MemoryJarCanvas
         } else setOrbCard((prev) => (prev ? { ...prev, visible: false } : null));
       };
       ctrl.onPhoto = (s) => setOrbPhoto(s);
+      ctrl.onPhotoIndex = (index, count) => setOrbPhotoIdx({ index, count });
       ctrl.onImpact = (s) => {
         if (s > 0.12 && (optionsRef.current.soundEnabled ?? true)) soundEngine.playGlassTink(s * 0.55);
       };
@@ -914,7 +916,10 @@ export const MemoryJarCanvas = forwardRef<MemoryJarCanvasHandle, MemoryJarCanvas
       const rect = canvas.getBoundingClientRect();
       if (oc.phase === 'open' || oc.phase === 'opening') {
         const hs = oc.heroScreen();
-        if (Math.hypot(clientX - rect.left - hs.x, clientY - rect.top - hs.y) > hs.r * 1.05) closeOrb();
+        const d = Math.hypot(clientX - rect.left - hs.x, clientY - rect.top - hs.y);
+        if (d > hs.r * 1.05) closeOrb();
+        // 구슬 안을 톡 → 담긴 다음 사진으로 (여러 장일 때)
+        else if (oc.hitHero(clientX - rect.left, clientY - rect.top) && oc.nextPhoto(1)) hapticFeedback.light();
         return;
       }
       if (oc.phase !== 'idle') return;
@@ -1096,6 +1101,8 @@ export const MemoryJarCanvas = forwardRef<MemoryJarCanvasHandle, MemoryJarCanvas
             visible={orbCard.visible}
             top={orbCardTop}
             photoStatus={orbPhoto}
+            photoIndex={orbPhotoIdx}
+            onPhotoStep={(step) => orbCtrlRef.current?.nextPhoto(step)}
             onClose={closeOrb}
             onOpenDiary={
               onOpenDiaryPiece

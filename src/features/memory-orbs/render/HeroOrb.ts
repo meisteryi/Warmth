@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { OrbLook } from '../palette';
-import { createHeroOrbMaterial, getHeroGeometry, type OrbUniforms } from './orbMaterial';
+import { createHeroOrbMaterial, getBlankPhotoTexture, getHeroGeometry, type OrbUniforms } from './orbMaterial';
 
 export type PhotoMode = 'A' | 'B' | 'C' | 'D';
 export const PHOTO_MODE_VALUE: Record<PhotoMode, number> = { A: 0, B: 1, C: 2, D: 3 };
@@ -25,6 +25,7 @@ export class HeroOrb {
   radius = 1;
   private _right = new THREE.Vector3();
   private _up = new THREE.Vector3();
+  private tilt = new THREE.Quaternion();
 
   constructor(shared: OrbUniforms) {
     this.material = createHeroOrbMaterial(shared);
@@ -87,18 +88,32 @@ export class HeroOrb {
     (this.uniforms.uStateH.value as THREE.Vector4).x = g;
   }
 
-  setPhoto(tex: THREE.Texture | null, aspect = 1, mode: PhotoMode = 'C'): void {
+  /**
+   * 구슬 속 사진. tex = 아틀라스(썸네일) 또는 고해상도 1장, rect = 그 안의 위치.
+   * setLook 이 uStateH 를 초기화하므로 그 뒤에 호출할 것.
+   */
+  setPhoto(
+    tex: THREE.Texture | null,
+    aspect = 1,
+    mode: PhotoMode = 'C',
+    rect: readonly number[] = [0, 0, 1, 1],
+  ): void {
     const u = this.uniforms;
-    u.uPhoto.value = tex;
-    u.uHasPhoto.value = tex ? 1 : 0;
+    u.uPhoto.value = tex ?? getBlankPhotoTexture();
+    if (tex) (u.uPhotoRectH.value as THREE.Vector4).set(rect[0], rect[1], rect[2], rect[3]);
+    else (u.uPhotoRectH.value as THREE.Vector4).set(0, 0, 0, 0);
+    (u.uStateH.value as THREE.Vector4).w = tex ? Math.max(0.4, Math.min(2.5, aspect)) : 0;
     u.uPhotoMode.value = PHOTO_MODE_VALUE[mode];
-    // 비율 유지 + 안쪽 공간(0.9) 안에 모서리까지 들어오도록 (대각선 ≤ 0.84)
-    const maxHalf = 0.6;
-    const a = Math.max(0.4, Math.min(2.5, aspect));
-    const hw = a >= 1 ? maxHalf : maxHalf * a;
-    const hh = a >= 1 ? maxHalf / a : maxHalf;
-    const k = Math.min(1, 0.84 / Math.hypot(hw, hh));
-    (u.uPhotoHalf.value as THREE.Vector2).set(hw * k, hh * k);
+  }
+
+  get hasPhoto(): boolean {
+    return (this.uniforms.uStateH.value as THREE.Vector4).w > 0;
+  }
+
+  /** 구슬을 돌리면 사진 평면도 일부(45%)만 따라 기울어 → 구슬 안에 놓인 장면처럼 보이는 시차 */
+  setTilt(q: THREE.Quaternion | null): void {
+    if (!q) this.tilt.identity();
+    else this.tilt.identity().slerp(q, 0.45);
   }
 
   setPhotoMode(mode: PhotoMode): void {
@@ -134,6 +149,8 @@ export class HeroOrb {
     this.aura.position.copy(this.position);
     this.aura.scale.setScalar(this.radius * 1.75);
     camera.matrixWorld.extractBasis(this._right, this._up, new THREE.Vector3());
+    this._right.applyQuaternion(this.tilt);
+    this._up.applyQuaternion(this.tilt);
     (this.uniforms.uCamRight.value as THREE.Vector3).copy(this._right);
     (this.uniforms.uCamUp.value as THREE.Vector3).copy(this._up);
   }

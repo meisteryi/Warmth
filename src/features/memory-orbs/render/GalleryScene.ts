@@ -9,8 +9,8 @@ export type GalleryLayout = 'compare' | 'moods' | 'siblings' | 'single';
 
 /**
  * [프리뷰 전용] 디자인 비교 갤러리
- * - compare: 같은 감정 · 같은 기록의 A/B/C 를 나란히 (고품질)
- * - moods: 실제 감정 스탬프 8종 × A/B/C
+ * - compare: 같은 감정 · 같은 기록 · 같은 사진 · 같은 조명의 C1/C2/C3 을 나란히 (고품질, 꺼낸 상태)
+ * - moods: 실제 감정 스탬프 8종 × C1/C2/C3 (병 속 크기 · 병 속 사진 투영)
  * - siblings: 같은 감정, 다른 기록 8개 (고유성 확인)
  * - single: 현재 디자인 1개 확대 · 자유 회전
  */
@@ -23,7 +23,8 @@ export class OrbGalleryScene {
   private fields: Record<OrbDesignId, OrbField>;
   private layout: GalleryLayout = 'compare';
   private mood: OrbMood = 'flutter';
-  private design: OrbDesignId = 'A';
+  private design: OrbDesignId = 'C3';
+  private photo: { tex: THREE.Texture; aspect: number; mode: PhotoMode } | null = null;
   private recordId = 'diary_preview_0001';
   private rot = new THREE.Quaternion();
   private spin = new THREE.Vector2();
@@ -40,7 +41,7 @@ export class OrbGalleryScene {
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.0;
-    this.uniforms = { A: createOrbUniforms(tuningOf('A')), B: createOrbUniforms(tuningOf('B')), C: createOrbUniforms(tuningOf('C')) };
+    this.uniforms = Object.fromEntries(ORB_DESIGN_IDS.map((id) => [id, createOrbUniforms(tuningOf(id))])) as Record<OrbDesignId, OrbUniforms>;
     this.heroes = {} as Record<OrbDesignId, HeroOrb>;
     this.fields = {} as Record<OrbDesignId, OrbField>;
     for (const id of ORB_DESIGN_IDS) {
@@ -87,8 +88,19 @@ export class OrbGalleryScene {
     const d = new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)).normalize();
     for (const id of ORB_DESIGN_IDS) (this.uniforms[id].uLightDir.value as THREE.Vector3).copy(d);
   }
+  /** 같은 사진을 모든 디자인에 (꺼낸 구슬 = 원본, 병 속 구슬 = 같은 텍스처를 투영 강도만 낮게) */
   setPhoto(tex: THREE.Texture | null, aspect: number, mode: PhotoMode) {
-    for (const id of ORB_DESIGN_IDS) this.heroes[id].setPhoto(tex, aspect, mode);
+    this.photo = tex ? { tex, aspect, mode } : null;
+    this.applyPhoto();
+  }
+  private applyPhoto() {
+    const p = this.photo;
+    for (const id of ORB_DESIGN_IDS) {
+      this.heroes[id].setPhoto(p?.tex ?? null, p?.aspect ?? 1, p?.mode ?? 'C');
+      if (p) this.uniforms[id].uPhoto.value = p.tex;
+      const f = this.fields[id];
+      for (let i = 0; i < f.count; i++) f.setPhoto(i, p ? [0, 0, 1, 1] : null, p?.aspect ?? 1);
+    }
   }
   setReveal(v: number) {
     for (const id of ORB_DESIGN_IDS) this.heroes[id].reveal = v;
@@ -131,6 +143,7 @@ export class OrbGalleryScene {
       f.setLooks(Array.from({ length: 8 }, (_, i) => orbLook(`${this.recordId}_${i}`, this.mood)));
       f.mesh.visible = true;
     }
+    this.applyPhoto();
     this.place();
   }
 
@@ -230,6 +243,7 @@ export class OrbGalleryScene {
       this.uniforms[id].uTime.value = this.time;
       const h = this.heroes[id];
       h.quaternion.copy(this.rot);
+      h.setTilt(this.rot);
       h.update(this.camera);
     }
     if (this.layout === 'moods' || this.layout === 'siblings') this.place();

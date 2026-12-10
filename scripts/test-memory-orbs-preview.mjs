@@ -27,12 +27,16 @@ const browser = await puppeteer.launch({
   args: ['--no-sandbox', '--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'],
 });
 const forbidden = [];
+/** 페이지별 사진 요청 (병 속 썸네일 · 선택 원본) */
+const photoReqs = new WeakMap();
 const errors = [];
 
 async function open(query) {
   const page = await browser.newPage();
   await page.setViewport(IPHONE);
+  photoReqs.set(page, []);
   page.on('request', (req) => {
+    if (/\.(jpe?g|png|webp)(\?|$)/i.test(req.url()) && req.resourceType() === 'image') photoReqs.get(page).push(req.url());
     if (/firebase|firestore|identitytoolkit|securetoken|firebasestorage|(?<!fonts\.)googleapis\.com/i.test(req.url())) forbidden.push(req.url());
   });
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
@@ -164,7 +168,30 @@ const waitIdle = (page, ms = 8000) => page.waitForFunction(() => window.__orbJar
   check('봉인 카드: 원래 제목 · 사진 없음', !html.includes('<img') && /아직 열지 않은 편지/.test(html) && !html.includes(pieceTitle.replace('🔒 ', '').slice(0, 6)) , '');
   const ax = await page.accessibility.snapshot();
   const axText = JSON.stringify(ax);
-  check('접근성 트리에 봉인 편지 내용 없음', !axText.includes('sample:') && /아직 열지 않은 편지/.test(axText));
+  check('접근성 트리에 봉인 편지 내용 없음', !/\.jpe?g|sample:/.test(axText) && /아직 열지 않은 편지/.test(axText));
+  // 병 속 사진 투영: 열람 가능한 기록의 사진만 요청 · 봉인 구슬에는 사진 연결 없음
+  await page.waitForFunction(() => window.__orbJar.ctrl.stats().fieldPhotos > 0, { timeout: 15000 }).catch(() => {});
+  const fp = await J(page, () => {
+    const c = window.__orbJar.ctrl;
+    const open = new Set(c.records.filter((r) => !r.sealed).flatMap((r) => r.photoUrls ?? []).map((u) => new URL(u, location.href).href));
+    const sealedIdx = c.records.map((r, i) => (r.sealed ? i : -1)).filter((i) => i >= 0);
+    return {
+      open: [...open],
+      sealedWithPhoto: sealedIdx.filter((i) => c.field.photoAspect(i) > 0).length,
+      fieldPhotos: c.stats().fieldPhotos,
+      atlas: c.stats().atlasPhotos,
+      cap: c.atlas.capacity,
+      atlasBytes: c.atlas.bytes,
+    };
+  });
+  const reqs = photoReqs.get(page);
+  const openSet = new Set(fp.open);
+  const stray = reqs.filter((u) => !openSet.has(u));
+  check('병 속 구슬에 사진 투영 (썸네일 아틀라스)', fp.fieldPhotos > 0 && fp.atlas <= fp.cap, `구슬 ${fp.fieldPhotos}개 · 아틀라스 ${fp.atlas}/${fp.cap}장 · ${(fp.atlasBytes / 1048576).toFixed(0)}MB`);
+  check('봉인 편지 구슬에는 사진 연결 없음', fp.sealedWithPhoto === 0);
+  check('요청한 사진은 모두 열람 가능한 기록의 것', stray.length === 0, `요청 ${reqs.length}건${stray.length ? ` · 예외 ${stray[0]}` : ''}`);
+  metrics.fieldPhotos = fp.fieldPhotos;
+  metrics.atlasMB = +(fp.atlasBytes / 1048576).toFixed(1);
   const photoTex = await J(page, () => window.__orbJar.ctrl.stats().photoTextures);
   const sealedRecs = await J(page, () => window.__orbJar.ctrl.records.filter((r) => r.sealed).map((r) => r.photoUrl ?? null));
   check('봉인 편지는 사진 URL 자체가 없고, 열어도 새 텍스처 없음', sealedRecs.every((u) => u === null) && photoTex === texBefore, `전 ${texBefore} → 후 ${photoTex}`);

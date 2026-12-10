@@ -5,7 +5,7 @@
 import type { WaxPieceData } from '@/features/memory-jar-3d/types';
 import { WEATHER_STAMPS, type DiaryData } from '@/types/diary';
 import { rngFor } from '@/features/memory-orbs/seed';
-import { SAMPLE_PHOTOS } from './samplePhotos';
+import { PREVIEW_PHOTOS } from './realPhotos';
 
 export type ScenarioId = 'empty' | 'one' | 'five' | 'ten' | 'thirty' | 'hundred' | 'y365' | 'year' | 'sameMood' | 'mixed';
 
@@ -47,6 +47,10 @@ function fmt(d: Date) {
 /** 시나리오의 교환일기 목록 (오래된 → 최신). nowMs 기준 마지막 기록이 '오늘' */
 export function buildScenario(id: ScenarioId, nowMs: number): PreviewDiary[] {
   const r = rngFor(id, 'orb-preview');
+  // 사진 배정은 별도 난수열 → 감정 색 · 배치는 이전 프리뷰와 같은 구슬로 비교 가능
+  const rp = rngFor(id, 'orb-photos');
+  let photoCursor = Math.floor(rp() * PREVIEW_PHOTOS.length);
+  const nextPhoto = () => PREVIEW_PHOTOS[photoCursor++ % PREVIEW_PHOTOS.length].src;
   const out: PreviewDiary[] = [];
   const add = (daysAgo: number, idx: number, opts: { mood?: string; sealed?: boolean; author?: 'me' | 'partner' } = {}) => {
     const t = new Date(nowMs - daysAgo * 86400000 - (idx % 2) * 3600000 * 5);
@@ -55,8 +59,10 @@ export function buildScenario(id: ScenarioId, nowMs: number): PreviewDiary[] {
     const other = author === 'me' ? PARTNER : ME;
     const stamp = opts.mood === 'none' ? null : WEATHER_STAMPS.find((s) => s.id === opts.mood) ?? WEATHER_STAMPS[Math.floor(r() * WEATHER_STAMPS.length)];
     const pr = r();
-    const photos =
-      pr < 0.32 ? [`sample:${SAMPLE_PHOTOS[Math.floor(r() * SAMPLE_PHOTOS.length)].id}`] : pr < 0.4 ? SAMPLE_PHOTOS.slice(0, 3).map((p) => `sample:${p.id}`) : [];
+    if (pr < 0.32) r(); // (이전 사진 선택 자리 — 난수열 유지)
+    // 실제 앱 비율에 가깝게: 약 45% 1장, 15% 여러 장(2~4), 나머지 사진 없음
+    const pp = rp();
+    const photos = pp < 0.45 ? [nextPhoto()] : pp < 0.6 ? Array.from({ length: 2 + Math.floor(rp() * 3) }, nextPhoto) : [];
     const diaryId = `jh_${t.getFullYear()}${pad(t.getMonth() + 1)}${pad(t.getDate())}_${author === 'me' ? 'J' : 'H'}${idx}`;
     out.push({
       monthKey: `${t.getFullYear()}-${pad(t.getMonth() + 1)}`,

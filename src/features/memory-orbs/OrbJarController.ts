@@ -7,6 +7,7 @@ import { OrbField } from './render/OrbField';
 import { HeroOrb, type PhotoMode } from './render/HeroOrb';
 import { BirthParticles, createOrbJarGlassMaterial, createScrim } from './render/fx';
 import { PhotoCache, type PhotoResolver } from './render/photoCache';
+import { PhotoAtlas } from './render/photoAtlas';
 import { QUALITY_TIERS, type QualityTier } from './quality';
 import type { OrbTuning } from './designs';
 
@@ -46,6 +47,10 @@ export interface OrbStats {
   physicsActive: number;
   photoTextures: number;
   photoBytes: number;
+  /** 병 속 구슬용 썸네일 아틀라스에 올라간 사진 수 */
+  atlasPhotos: number;
+  /** 병 속 구슬 중 사진이 연결된 수 */
+  fieldPhotos: number;
   phase: OrbPhase;
   selectReadyMs: number | null;
 }
@@ -54,6 +59,7 @@ export class OrbJarController {
   readonly uniforms: OrbUniforms;
   readonly physics = new OrbPhysics();
   readonly photos: PhotoCache;
+  readonly atlas: PhotoAtlas;
   records: OrbRecord[] = [];
   looks: OrbLook[] = [];
   phase: OrbPhase = 'idle';
@@ -66,6 +72,8 @@ export class OrbJarController {
   onCard?: (record: OrbRecord | null, visible: boolean) => void;
   onPhoto?: (status: PhotoStatus, record: OrbRecord | null) => void;
   onBirthDone?: (id: string) => void;
+  /** 꺼낸 구슬의 사진 번호 (여러 장일 때) */
+  onPhotoIndex?: (index: number, count: number) => void;
   onImpact?: (strength: number) => void;
   onBirthChime?: () => void;
 
@@ -92,6 +100,17 @@ export class OrbJarController {
   private userQ = new THREE.Quaternion();
   private spin = new THREE.Vector2();
   private hasPhoto = false;
+  private photoIdx = 0;
+  /** 사진 넘김: 0 없음 / 1 빛 속으로 흐려짐 / 2 새 사진 대기 / 3 다시 맺힘 */
+  private swapStage = 0;
+  private swapT = 0;
+  private swapK = 1;
+  private swapToken = 0;
+  private fieldPhotoOn = false;
+  private fieldPhotoCount = 0;
+  private _camR = new THREE.Vector3();
+  private _camU = new THREE.Vector3();
+  private _camZ = new THREE.Vector3();
   private selectStartedAt = 0;
   private lastSelectReady: number | null = null;
 
@@ -115,12 +134,20 @@ export class OrbJarController {
   private _jarQ = new THREE.Quaternion();
   private viewport = { w: 1, h: 1, dpr: 1 };
   private lastImpactAt = 0;
+  private frameNo = 0;
+  private heroWarm = false;
 
   constructor(opts: OrbControllerOptions) {
     this.opts = opts;
     this.backdrop = opts.backdrop ?? 'warm';
     this.uniforms = createOrbUniforms(opts.tuning, this.backdrop);
     this.photos = new PhotoCache(opts.isMobile);
+    // 병 속 구슬: 저해상도 썸네일 아틀라스 1장 (원본은 선택한 구슬만)
+    this.atlas = new PhotoAtlas(opts.renderer, opts.isMobile);
+    this.uniforms.uPhoto.value = this.atlas.texture;
+    this.atlas.onReady = (urls) => this.attachFieldPhotos(new Set(urls));
+    this.atlas.onEvict = (url) => this.detachFieldPhoto(url);
+    this.fieldPhotoOn = opts.tuning.photo > 0;
     this.field = new OrbField(this.uniforms, 64);
     opts.jarGroup.add(this.field.mesh);
     this.hero = new HeroOrb(this.uniforms);
@@ -141,6 +168,11 @@ export class OrbJarController {
   setTuning(t: OrbTuning) {
     applyTuning(this.uniforms, t);
     this.orbGlass.uniforms.uOpacity.value = t.jarOpacity;
+    const on = t.photo > 0;
+    if (on !== this.fieldPhotoOn) {
+      this.fieldPhotoOn = on;
+      this.requestFieldPhotos();
+    }
   }
 
   applyBackdrop(b: OrbBackdrop) {
@@ -160,6 +192,48 @@ export class OrbJarController {
 
   setPhotoResolver(r: PhotoResolver | undefined) {
     this.photos.resolver = r;
+    this.atlas.resolver = r;
+  }
+
+  // ───────── 병 속 사진 (썸네일 아틀라스) ─────────
+
+  /**
+   * 화면에서 잘 보이는 구슬(앞 · 위)부터 썸네일 요청. 사진 투영이 꺼진 디자인이면 아무것도 불러오지 않는다.
+   * 봉인 편지는 레코드에 사진 주소가 없으므로 요청 목록에 들어갈 수 없다.
+   */
+  private requestFieldPhotos() {
+    if (!this.fieldPhotoOn) {
+      this.atlas.want([]);
+      return;
+    }
+    const bodies = this.physics.bodies;
+    const order = this.records
+      .map((r, i) => ({ r, i, s: bodies[i] ? bodies[i].z + 0.6 * bodies[i].y : 0 }))
+      .filter((o) => !o.r.sealed && !!o.r.photoUrl)
+      .sort((a, b) => b.s - a.s);
+    this.atlas.want(order.map((o) => o.r.photoUrl!));
+    this.attachFieldPhotos(null);
+  }
+
+  /** 아틀라스에 올라간 사진을 해당 구슬에 연결 (only = 방금 올라간 주소만) */
+  private attachFieldPhotos(only: Set<string> | null) {
+    let n = 0;
+    this.records.forEach((r, i) => {
+      const url = !r.sealed ? r.photoUrl : undefined;
+      if (url && (!only || only.has(url))) {
+        const e = this.atlas.get(url);
+        if (e) this.field.setPhoto(i, e.rect, e.aspect);
+      }
+      if (this.field.photoAspect(i) > 0) n++;
+    });
+    this.fieldPhotoCount = n;
+  }
+
+  private detachFieldPhoto(url: string) {
+    this.records.forEach((r, i) => {
+      if (r.photoUrl === url) this.field.setPhoto(i, null);
+    });
+    this.fieldPhotoCount = this.records.reduce((k, _r, i) => k + (this.field.photoAspect(i) > 0 ? 1 : 0), 0);
   }
 
   setViewport(w: number, h: number, dpr: number) {
@@ -226,6 +300,7 @@ export class OrbJarController {
       if (i !== undefined) this.field.setHidden(i, true);
     }
     this.matricesDirty = true;
+    this.requestFieldPhotos();
     void selectedId;
   }
 
@@ -239,6 +314,7 @@ export class OrbJarController {
     const dt = Math.min(dtSec, 0.1);
     this.time += dt;
     this.uniforms.uTime.value = this.time;
+    if (!this.heroWarm && ++this.frameNo === 20) this.warmHero();
     if (this.physics.update(dt)) this.matricesDirty = true;
     this.opts.jarGroup.updateMatrixWorld();
     this.opts.jarGroup.getWorldQuaternion(this._jarQ);
@@ -263,7 +339,29 @@ export class OrbJarController {
       this.jarPulse = Math.max(0, this.jarPulse - dt * 1.6);
     }
     this.orbGlass.uniforms.uPulse.value = smooth(this.jarPulse) * 0.6;
+    // 사진 평면은 카메라를 향한다 (세계 좌표 축)
+    this.opts.camera.matrixWorld.extractBasis(this._camR, this._camU, this._camZ);
+    (this.uniforms.uCamRight.value as THREE.Vector3).copy(this._camR);
+    (this.uniforms.uCamUp.value as THREE.Vector3).copy(this._camU);
     this.hero.update(this.opts.camera);
+  }
+
+  /**
+   * 꺼낸 구슬 셰이더(고품질 HERO)를 첫 선택 전에 미리 컴파일 → 첫 탭에서 프레임이 멈추지 않게.
+   * 첫 화면이 그려진 뒤(20프레임째) 한 번, 가능하면 병렬 컴파일(KHR_parallel_shader_compile)로.
+   */
+  private warmHero() {
+    this.heroWarm = true;
+    if (this.sel >= 0 || this.birthIdx >= 0) return;
+    const m = this.hero.mesh;
+    m.visible = true;
+    try {
+      const r = this.opts.renderer as THREE.WebGLRenderer & { compileAsync?: (o: THREE.Object3D, c: THREE.Camera, s?: THREE.Scene) => Promise<unknown> };
+      if (r.compileAsync) void r.compileAsync(m, this.opts.camera, this.opts.scene).catch(() => {});
+      else r.compile(m, this.opts.camera, this.opts.scene);
+    } finally {
+      m.visible = false;
+    }
   }
 
   /** 화면 중앙 위쪽 (아래에 날짜 · 버튼이 놓일 자리) */
@@ -352,30 +450,86 @@ export class OrbJarController {
     this.startQ.copy(this._jarQ).multiply(this._q);
     this.hero.setLook(this.looks[i], rec.sealed);
     this.hero.setPhoto(null);
+    this.hero.setTilt(null);
     this.hero.reveal = 0;
     this.hero.glassForm = 1;
     this.hero.sweep = 0;
     this.hero.coreScale = 1;
     this.hasPhoto = false;
+    this.photoIdx = 0;
+    this.swapStage = 0;
+    this.swapK = 1;
+    this.swapToken++;
+    // 병 속에서 비치던 썸네일로 바로 시작 → 떠오르는 동안 같은 장면이 이어지고, 원본이 오면 선명해진다
+    const thumb = rec.photoUrl && !rec.sealed ? this.atlas.get(rec.photoUrl) : null;
+    if (thumb) {
+      this.hero.setPhoto(this.atlas.texture, thumb.aspect, this.photoMode, thumb.rect);
+      this.hasPhoto = true;
+    }
     this.setPhase('opening', rec);
-    // 사진은 선택한 기억만, 지금 로딩 시작 (확대 애니메이션 동안 준비)
+    const count = this.photoList(rec).length;
+    if (count) this.onPhotoIndex?.(0, count);
+    // 고해상도는 선택한 기억만, 지금 로딩 시작 (확대 애니메이션 동안 준비)
     if (rec.photoUrl && !rec.sealed) {
-      this.onPhoto?.('loading', rec);
-      const url = rec.photoUrl;
-      void this.photos.load(url).then((pt) => {
-        if (this.sel !== i || this.records[i]?.id !== rec.id || this.dir < 0) return;
-        if (pt) {
-          this.hero.setPhoto(pt.tex, pt.aspect, this.photoMode);
-          this.hasPhoto = true;
-          this.onPhoto?.('ready', rec);
-        } else {
-          this.onPhoto?.('fallback', rec);
-        }
-      });
+      this.onPhoto?.(thumb ? 'ready' : 'loading', rec);
+      this.loadHeroPhoto(i, rec, 0, this.swapToken);
     } else {
       this.onPhoto?.('none', rec);
     }
     return true;
+  }
+
+  private photoList(rec: OrbRecord): string[] {
+    if (rec.sealed) return [];
+    return rec.photoUrls?.length ? rec.photoUrls : rec.photoUrl ? [rec.photoUrl] : [];
+  }
+
+  private loadHeroPhoto(i: number, rec: OrbRecord, idx: number, token: number) {
+    const url = this.photoList(rec)[idx];
+    if (!url) return;
+    void this.photos.load(url).then((pt) => {
+      if (token !== this.swapToken || this.sel !== i || this.records[i]?.id !== rec.id || this.dir < 0) return;
+      if (pt) {
+        this.hero.setPhoto(pt.tex, pt.aspect, this.photoMode);
+        this.hasPhoto = true;
+        this.onPhoto?.('ready', rec);
+      } else if (!this.hasPhoto || idx > 0) {
+        // 넘긴 사진을 못 불러오면 이전 사진 대신 빛만 (잘못된 사진이 남지 않게)
+        if (idx > 0) this.hero.setPhoto(null);
+        this.hasPhoto = idx > 0 ? false : this.hasPhoto;
+        this.onPhoto?.('fallback', rec);
+      }
+      if (this.swapStage === 2) {
+        this.swapStage = 3;
+        this.swapT = 0;
+      }
+    });
+  }
+
+  /** 여러 장 사진: 빛 속으로 흐려졌다가 다음 장면이 맺힌다 (꺼낸 상태에서만) */
+  nextPhoto(step: 1 | -1 = 1): boolean {
+    if (this.sel < 0 || this.dir < 0 || this.phase !== 'open' || this.swapStage !== 0) return false;
+    const rec = this.records[this.sel];
+    const list = rec ? this.photoList(rec) : [];
+    if (list.length < 2) return false;
+    this.photoIdx = (this.photoIdx + step + list.length) % list.length;
+    this.swapStage = 1;
+    this.swapT = 0;
+    this.swapToken++;
+    this.onPhotoIndex?.(this.photoIdx, list.length);
+    return true;
+  }
+
+  get photoIndex(): { index: number; count: number } {
+    const rec = this.selectedRecord;
+    return { index: this.photoIdx, count: rec ? this.photoList(rec).length : 0 };
+  }
+
+  /** 꺼낸 구슬 안쪽을 눌렀는지 (사진 넘김용, CSS px) */
+  hitHero(x: number, y: number): boolean {
+    if (this.sel < 0 || this.phase !== 'open') return false;
+    const h = this.heroScreen();
+    return Math.hypot(x - h.x, y - h.y) < h.r * 0.9;
   }
 
   close(): void {
@@ -466,10 +620,43 @@ export class OrbJarController {
     this.hero.quaternion.copy(this.userQ).multiply(this._q);
 
     this.hero.setGlow(1 - 0.7 * smooth((t - 500) / 800));
+    this.hero.setTilt(this.userQ);
+    this.updatePhotoSwap(dms, i);
     // 사진이 없어도 구름이 조금 걷히며 안쪽 빛이 또렷해진다 (봉인된 편지는 그대로 가려 둠)
     const rev = this.hasPhoto || !this.records[i]?.sealed ? smooth((t - T.reveal0) / (T.reveal1 - T.reveal0)) : 0;
-    this.hero.reveal = rev;
+    this.hero.reveal = rev * this.swapK;
     this.hero.auraStrength = 0.5 * smooth((t - 500) / 600) * (1 - 0.6 * rev);
+  }
+
+  private updatePhotoSwap(dms: number, i: number) {
+    if (this.swapStage === 0) {
+      this.swapK = 1;
+      return;
+    }
+    const D = 380;
+    this.swapT += dms;
+    if (this.swapStage === 1) {
+      this.swapK = 1 - 0.85 * smooth(this.swapT / D);
+      if (this.swapT >= D) {
+        this.swapStage = 2;
+        const rec = this.records[i];
+        // 같은 장이 이미 캐시에 있으면 then 이 곧바로 3단계로 넘긴다
+        if (rec) this.loadHeroPhoto(i, rec, this.photoIdx, this.swapToken);
+        this.swapT = 0;
+      }
+    } else if (this.swapStage === 2) {
+      this.swapK = 0.15;
+      if (this.swapT > 4000) {
+        this.swapStage = 3; // 응답 없음 → 빛만이라도 복귀
+        this.swapT = 0;
+      }
+    } else {
+      this.swapK = 0.15 + 0.85 * smooth(this.swapT / D);
+      if (this.swapT >= D) {
+        this.swapStage = 0;
+        this.swapK = 1;
+      }
+    }
   }
 
   private finishClose() {
@@ -477,6 +664,10 @@ export class OrbJarController {
     this.hero.setVisible(false);
     this.hero.auraStrength = 0;
     this.hero.setPhoto(null);
+    this.hero.setTilt(null);
+    this.swapStage = 0;
+    this.swapK = 1;
+    this.swapToken++;
     this.hero.reveal = 0;
     this.setScrim(0);
     this.uniforms.uDim.value = 0;
@@ -665,7 +856,9 @@ export class OrbJarController {
       orbs: this.records.length,
       physicsActive: this.physics.activeCount,
       photoTextures: this.photos.size,
-      photoBytes: this.photos.bytes,
+      photoBytes: this.photos.bytes + (this.atlas.loadedCount ? this.atlas.bytes : 0),
+      atlasPhotos: this.atlas.loadedCount,
+      fieldPhotos: this.fieldPhotoCount,
       phase: this.phase,
       selectReadyMs: this.lastSelectReady,
     };
@@ -692,6 +885,7 @@ export class OrbJarController {
     this.particles.dispose();
     this.orbGlass.dispose();
     this.photos.dispose();
+    this.atlas.dispose();
   }
 }
 

@@ -17,6 +17,16 @@ function lin(hex: string, k = 1): THREE.Vector3 {
   return new THREE.Vector3(r * k, g * k, b * k);
 }
 
+/** 사진이 아직 없을 때 묶어 두는 1×1 텍스처 (샘플러가 비어 있지 않도록) */
+let blankTex: THREE.DataTexture | null = null;
+export function getBlankPhotoTexture(): THREE.DataTexture {
+  if (!blankTex) {
+    blankTex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
+    blankTex.needsUpdate = true;
+  }
+  return blankTex;
+}
+
 export interface OrbUniforms {
   [k: string]: THREE.IUniform;
 }
@@ -55,6 +65,13 @@ export function createOrbUniforms(tuning: OrbTuning, backdrop: OrbBackdrop = 'wa
     uEnvBottom: { value: new THREE.Vector3() },
     uEnvWindow: { value: new THREE.Vector3() },
     uEnvFill: { value: new THREE.Vector3() },
+    uGloss: { value: tuning.gloss },
+    uClear: { value: tuning.clear },
+    uGlint: { value: tuning.glint },
+    uPhotoField: { value: tuning.photo },
+    uPhoto: { value: getBlankPhotoTexture() },
+    uCamRight: { value: new THREE.Vector3(1, 0, 0) },
+    uCamUp: { value: new THREE.Vector3(0, 1, 0) },
   };
   setBackdrop(u, backdrop);
   return u;
@@ -88,6 +105,10 @@ export function applyTuning(u: OrbUniforms, t: OrbTuning): void {
   u.uNebula.value = t.nebula;
   u.uSat.value = t.sat;
   u.uThrough.value = t.through;
+  u.uGloss.value = t.gloss;
+  u.uClear.value = t.clear;
+  u.uGlint.value = t.glint;
+  u.uPhotoField.value = t.photo;
 }
 
 /** 병 속 구슬 (InstancedMesh 공유 재질). 셰이더 프로그램은 디자인과 무관하게 1개 */
@@ -116,10 +137,9 @@ export function createHeroOrbMaterial(shared: OrbUniforms): THREE.ShaderMaterial
     uGlassForm: { value: 1 },
     uSweep: { value: 0 },
     uCoreScale: { value: 1 },
-    uPhoto: { value: null },
-    uHasPhoto: { value: 0 },
+    uPhoto: { value: getBlankPhotoTexture() },
+    uPhotoRectH: { value: new THREE.Vector4(0, 0, 0, 0) },
     uPhotoReveal: { value: 0 },
-    uPhotoHalf: { value: new THREE.Vector2(0.6, 0.6) },
     uPhotoMode: { value: 2 },
     uCamRight: { value: new THREE.Vector3(1, 0, 0) },
     uCamUp: { value: new THREE.Vector3(0, 1, 0) },

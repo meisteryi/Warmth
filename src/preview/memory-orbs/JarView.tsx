@@ -2,7 +2,7 @@
 
 /**
  * [프리뷰 전용] 실제 앱과 같은 MemoryJarCanvas(구슬 모드) 위에서 시나리오 · 애니메이션 · 튜닝 · 성능을 점검하는 화면
- * - 데이터: 가상 커플 지우/하린 (scenarios.ts), 사진: 절차적으로 그린 샘플 (samplePhotos.ts)
+ * - 데이터: 가상 커플 지우/하린 (scenarios.ts), 사진: 실제 사진 13장 (realPhotos.ts, same-origin · Unsplash License)
  * - 운영 Firebase 미사용
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';

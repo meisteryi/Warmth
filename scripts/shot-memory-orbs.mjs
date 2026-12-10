@@ -70,7 +70,7 @@ async function gallery() {
     await run(() => { window.__orbGallery.setLayout('siblings'); });
     await sleep(400);
     await shot(page, `02b-siblings-${tag}`);
-    for (const d of ['A', 'B', 'C']) {
+    for (const d of ['C1', 'C2', 'C3']) {
       await run((d) => { window.__orbGallery.setDesign(d); window.__orbGallery.setLayout('single'); }, d);
       await sleep(400);
       await shot(page, `08-single-${d}-front-${tag}`);
@@ -78,7 +78,7 @@ async function gallery() {
     if (tag === 'desktop') {
       await run(() => { window.__orbGallery.drag(160, 0); for (let i = 0; i < 40; i++) window.__orbGallery.frame(0); });
       await sleep(300);
-      await shot(page, `09-single-C-side-${tag}`);
+      await shot(page, `09-single-C3-side-${tag}`);
       await run(() => { window.__orbGallery.resetRotation(); window.__orbGallery.setBackdrop('night'); window.__orbGallery.setLayout('compare'); });
       await page.evaluate(() => { document.querySelector('[data-testid="backdrop"]')?.click(); });
       await sleep(500);
@@ -201,7 +201,82 @@ async function birth() {
   await page.close();
 }
 
-const sets = { gallery, jar, select, birth };
+/** C1/C2/C3 비교: 같은 사진 · 같은 감정 · 같은 조명. 낮/밤, 병 속(공개 0) / 꺼냄(공개 1), 사진 종류별, 병 30개 */
+async function cmp() {
+  const G = async (vp, q) => {
+    const page = await open(vp, `?tab=gallery${q}`);
+    await page.waitForFunction(() => !!window.__orbGallery, { timeout: 60000 });
+    await sleep(1800);
+    await page.evaluate(() => { window.__orbGallery.paused = true; window.__orbGallery.setTime(3.2); });
+    return page;
+  };
+  for (const [vp, tag] of [[IPHONE, 'iphone'], [DESKTOP, 'desktop']]) {
+    const page = await G(vp, '&gphoto=couple-bench');
+    for (const bg of ['warm', 'night']) {
+      if (bg === 'night') {
+        await page.evaluate(() => document.querySelector('[data-testid="backdrop"]')?.click());
+        await sleep(400);
+      }
+      await page.evaluate(() => { window.__orbGallery.setLayout('compare'); window.__orbGallery.setReveal(1); });
+      await sleep(400);
+      await shot(page, `20-compare-open-${bg}-${tag}`);
+      await page.evaluate(() => window.__orbGallery.setReveal(0));
+      await sleep(400);
+      await shot(page, `21-compare-jarstate-${bg}-${tag}`);
+      await page.evaluate(() => window.__orbGallery.setLayout('moods'));
+      await sleep(400);
+      await shot(page, `22-moods-${bg}-${tag}`);
+    }
+    await page.close();
+  }
+  for (const ph of ['portrait-face', 'couple-night', 'food-latte', 'travel-santorini', 'night-skyline', 'none']) {
+    const page = await G(IPHONE, `&gphoto=${ph}`);
+    await page.evaluate(() => { const g = window.__orbGallery; g.setDesign('C3'); g.setLayout('single'); g.setReveal(1); });
+    await sleep(400);
+    await shot(page, `23-single-C3-${ph}-iphone`);
+    if (ph === 'portrait-face' || ph === 'travel-santorini') {
+      await page.evaluate(() => { const g = window.__orbGallery; g.drag(120, -30); for (let i = 0; i < 40; i++) g.frame(0); });
+      await sleep(300);
+      await shot(page, `24-single-C3-${ph}-rotated-iphone`);
+      await page.evaluate(() => { const g = window.__orbGallery; g.resetRotation(); g.setReveal(0); g.setLayout('siblings'); });
+      await sleep(400);
+      await shot(page, `25-siblings-C3-${ph}-iphone`);
+    }
+    await page.close();
+  }
+  for (const d of ['C1', 'C2', 'C3']) {
+    for (const bg of ['warm', 'night']) {
+      const page = await openJar(IPHONE, 'thirty', `&design=${d}${bg === 'night' ? '&bg=night' : ''}`);
+      await page.waitForFunction(() => window.__orbJar.ctrl.stats().fieldPhotos >= 10, { timeout: 15000 }).catch(() => {});
+      await sleep(600);
+      await shot(page, `26-jar-30-${d}-${bg}-iphone`);
+      await page.close();
+    }
+  }
+  // C3 선택: 썸네일 → 원본, 여러 장 넘김
+  const page = await openJar(IPHONE, 'thirty', '&design=C3&photo=C');
+  await page.waitForFunction(() => window.__orbJar.ctrl.stats().fieldPhotos >= 10, { timeout: 15000 }).catch(() => {});
+  const idx = await page.evaluate(() => {
+    const r = window.__orbJar.ctrl.records;
+    const m = r.findIndex((x) => !x.sealed && (x.photoUrls?.length ?? 0) > 1);
+    return m >= 0 ? m : r.findIndex((x) => x.photoUrl && !x.sealed);
+  });
+  await page.evaluate((i) => window.__orbJar.ctrl.select(i), idx);
+  for (const ms of [450, 900, 1800]) {
+    await freezeOpen(page, ms);
+    await sleep(ms === 1800 ? 900 : 0);
+    await shot(page, `27-select-C3-${String(ms).padStart(4, '0')}-iphone`);
+  }
+  await page.evaluate(() => { const c = window.__orbJar.ctrl; c.speed = 1; c.nextPhoto(1); });
+  await sleep(1600);
+  await shot(page, `28-select-C3-next-photo-iphone`);
+  await page.evaluate(() => window.__orbJar.ctrl.rotateHero(110, 25));
+  await sleep(800);
+  await shot(page, `29-select-C3-rotated-iphone`);
+  await page.close();
+}
+
+const sets = { gallery, jar, select, birth, cmp };
 const which = SET === 'all' ? Object.keys(sets) : SET.split(',');
 for (const s of which) {
   if (!sets[s]) {

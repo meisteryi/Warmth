@@ -21,6 +21,7 @@ uniform vec3 uColBH;
 uniform vec3 uColCH;
 uniform vec4 uParamsH;
 uniform vec4 uStateH;
+uniform vec4 uPhotoRectH;
 #else
 attribute vec4 aSeed;
 attribute vec3 aColA;
@@ -28,6 +29,7 @@ attribute vec3 aColB;
 attribute vec3 aColC;
 attribute vec4 aParams;
 attribute vec4 aState;
+attribute vec4 aPhoto;
 #endif
 uniform float uPx;
 uniform float uMaxSteps;
@@ -47,6 +49,7 @@ flat varying vec4 vParams;
 flat varying vec4 vState;
 flat varying float vSteps;
 flat varying float vRpx;
+flat varying vec4 vPhoto;
 
 void main() {
   mat4 m = modelMatrix;
@@ -60,9 +63,9 @@ void main() {
   vR1 = m[1].xyz / max(length(m[1].xyz), 1e-6);
   vR2 = m[2].xyz / max(length(m[2].xyz), 1e-6);
 #ifdef HERO
-  vSeed = uSeedH; vColA = uColAH; vColB = uColBH; vColC = uColCH; vParams = uParamsH; vState = uStateH;
+  vSeed = uSeedH; vColA = uColAH; vColB = uColBH; vColC = uColCH; vParams = uParamsH; vState = uStateH; vPhoto = uPhotoRectH;
 #else
-  vSeed = aSeed; vColA = aColA; vColB = aColB; vColC = aColC; vParams = aParams; vState = aState;
+  vSeed = aSeed; vColA = aColA; vColB = aColB; vColC = aColC; vParams = aParams; vState = aState; vPhoto = aPhoto;
 #endif
   float dist = max(length(cameraPosition - vCenter), 0.01);
   vRpx = rad * uPx / dist;
@@ -109,17 +112,21 @@ uniform vec3 uEnvMid;
 uniform vec3 uEnvBottom;
 uniform vec3 uEnvWindow;
 uniform vec3 uEnvFill;
+uniform float uGloss;
+uniform float uClear;
+uniform float uGlint;
+uniform float uPhotoField;
+// 병 속 구슬: 사진 썸네일 아틀라스 / 꺼낸 구슬: 그 기억의 고해상도 사진 (같은 이름, 꺼낸 구슬 재질이 덮어씀)
+uniform sampler2D uPhoto;
+// 사진 평면의 기준 축 (병 속: 카메라 축 / 꺼낸 구슬: 손가락 회전을 일부 따라감)
+uniform vec3 uCamRight;
+uniform vec3 uCamUp;
 #ifdef HERO
 uniform float uGlassForm;
 uniform float uSweep;
 uniform float uCoreScale;
-uniform sampler2D uPhoto;
-uniform float uHasPhoto;
 uniform float uPhotoReveal;
-uniform vec2 uPhotoHalf;
 uniform float uPhotoMode;
-uniform vec3 uCamRight;
-uniform vec3 uCamUp;
 #endif
 
 varying vec3 vWorldPos;
@@ -136,6 +143,7 @@ flat varying vec4 vParams;
 flat varying vec4 vState;
 flat varying float vSteps;
 flat varying float vRpx;
+flat varying vec4 vPhoto;
 
 const float RIN = 0.9; // 안쪽 공간 반지름 (바깥 0.1 = 유리 두께)
 
@@ -223,12 +231,16 @@ vec3 starCell(vec3 p, vec3 ro, vec3 rd, float scale, float density, float sizePx
   float perp2 = max(dot(v, v) - al * al, 0.0);
   // 크기는 화면 px 기준 (확대해도 눈송이처럼 커지지 않는 미세 입자), 칸 경계에서 잘리지 않도록 짧은 꼬리만
   float sz = clamp(sizePx * (0.4 + 0.9 * hh.y * hh.y), 0.7, 3.2) / max(vRpx, 1.0);
+  // 드물게, 각자 다른 때에 잠깐 또렷해지는 별 (동시에 깜빡이지 않게 위상 · 주기를 모두 다르게)
+  float flare = 0.0;
+  if (uGlint > 0.0 && hh.y > 0.9) flare = pow(0.5 + 0.5 * sin(uTime * (0.3 + 0.45 * hh.z) + hh.x * 60.0), 18.0) * uGlint;
+  sz *= 1.0 + flare * 0.7;
   float tw = 0.5 + 0.5 * sin(uTime * uTwinkle * (0.6 + 1.8 * hh.z) + hh.y * 41.0);
   tw = 0.25 + 0.75 * tw * tw;
   float q = perp2 / (sz * sz);
   float core = exp(-q) + 0.12 * exp(-q * 0.18);
   vec3 tint = mix(vec3(1.0, 0.96, 0.88), vColC * 1.2 + 0.3, hh.z * 0.75);
-  return tint * core * tw * inside * 1.5;
+  return tint * core * tw * inside * 1.5 * (1.0 + flare * 2.4);
 }
 
 void main() {
@@ -273,18 +285,31 @@ void main() {
   vec3 nebCol = mix(vColA, vec3(1.0, 0.95, 0.88), 0.3);
   vec3 cc = 0.2 * vec3(sin(ft * 0.37 + vSeed.x * 6.28), cos(ft * 0.29 + vSeed.y * 6.28), sin(ft * 0.23 + vSeed.z * 6.28));
 
+  // ── 기억의 사진: 구슬 중심 조금 뒤의 '빛 속 평면'에 맺힘 (표면 스티커가 아니라 내부 공간에 존재) ──
+  //   병 속: 은은하게 (uPhotoField) / 꺼내 확대: 선명하게 (uPhotoReveal). 봉인 편지는 사진 자체가 없다.
+  float phAsp = vState.w;
+  bool hasPh = phAsp > 0.0 && vPhoto.z > 0.0 && !sealed;
+  float phStr = hasPh ? uPhotoField : 0.0;
+#ifdef HERO
+  phStr = hasPh ? mix(uPhotoField, 1.0, uPhotoReveal) : 0.0;
+#endif
+  vec3 uL = Rt * uCamRight;
+  vec3 vL = Rt * uCamUp;
+  vec3 nPl = normalize(cross(uL, vL));
+  vec2 phHalf = phAsp >= 1.0 ? vec2(0.68, 0.68 / max(phAsp, 1e-3)) : vec2(0.68 * phAsp, 0.68);
+  // 가장자리는 마스크로 녹으므로 모서리가 안쪽 구를 조금 넘어도 된다
+  phHalf *= min(1.0, 0.94 / max(length(phHalf), 1e-3));
+  vec3 prd = normalize(mix(lrd, Rt * rd, 0.6));
+  float tP = (-0.1 - dot(lp, nPl)) / min(dot(prd, nPl), -1e-3);
+  bool photoDone = phStr <= 0.001;
+
   float coreScale = 1.0;
   float cloudFade = 1.0;
 #ifdef HERO
   coreScale = uCoreScale;
   // 사진이 있으면 구름이 걷히며 사진이, 없으면 살짝만 걷혀 안쪽 빛(성운 · 리본 · 별가루)이 또렷해진다
-  cloudFade = 1.0 - mix(0.4, 0.72, uHasPhoto) * uPhotoReveal;
-  vec3 nPl = Rt * normalize(cameraPosition - vCenter);
-  vec3 uL = Rt * uCamRight;
-  vec3 vL = Rt * uCamUp;
-  vec3 prd = normalize(mix(lrd, Rt * rd, 0.72));
-  float tP = -dot(lp, nPl) / min(dot(prd, nPl), -1e-3);
-  bool photoDone = uHasPhoto < 0.5 || uPhotoReveal <= 0.001;
+  cloudFade = 1.0 - mix(0.4, 0.72, hasPh ? 1.0 : 0.0) * uPhotoReveal;
+  if (uPhotoMode < 0.5) photoDone = photoDone || uPhotoReveal >= 0.999; // A: 뒷벽으로 옮겨 감
 #endif
 
   vec3 acc = vec3(0.0);
@@ -313,10 +338,23 @@ void main() {
       vec3 qw = q + (w.xyz - 0.5) * 1.7;
       vec4 n = texture(uNoise, qw * 0.5 + vec3(ft * 0.013, -ft * 0.019, 0.0));
       float fbm = n.x * 0.65 + n.y * 0.35;
-      float falloff = 1.0 - smoothstep(0.2, 1.0, r);
+      // 맑음(clear): 색을 중심에 모으고 가장자리는 투명하게 → 중심과 가장자리 사이의 깊이감
+      float falloff = mix(1.0 - smoothstep(0.2, 1.0, r), 1.0 - smoothstep(0.0, 0.8, r), uClear);
+      // 사진 앞쪽 구름은 엷게 걷어 사진이 빛 너머로 비치게
+      float clearPh = 0.0;
+      if (!photoDone) {
+        vec2 up = vec2(dot(p, uL), dot(p, vL)) / phHalf;
+        vec2 ap = abs(up);
+        float ep = mix(length(up), pow(pow(ap.x, 4.0) + pow(ap.y, 4.0), 0.25), 0.55);
+        clearPh = smoothstep(1.15, 0.35, ep) * phStr;
+      }
       // 탄생: 빛이 중심에서부터 모여 자라도록 핵 반경 밖은 비움 (일반 구슬은 coreScale = 1 → 영향 없음)
       float gather = coreScale > 0.999 ? 1.0 : 1.0 - smoothstep(coreScale * 0.9, coreScale * 0.9 + 0.18, r);
-      float cloud = smoothstep(0.32, 0.72, fbm) * falloff * cloudFade * gather;
+      float phClear = 0.62;
+#ifdef HERO
+      phClear = mix(0.62, 0.88, uPhotoReveal); // 꺼내면 사진 앞의 빛이 더 걷혀 보존된 장면처럼 선명하게
+#endif
+      float cloud = smoothstep(0.32, 0.72, fbm) * falloff * cloudFade * gather * (1.0 - phClear * clearPh);
 
       vec3 pc = p / max(coreScale, 0.05);
       vec3 dc = pc - cc;
@@ -329,12 +367,15 @@ void main() {
       vec3 col = mix(vColB, vColA, smoothstep(0.3, 0.78, fbm + (1.0 - r) * 0.38));
       col = mix(col, vColC, smoothstep(0.55, 0.85, n.w) * 0.55);
 
-      float oLayer = opal * smoothstep(0.42, 0.98, r) * (0.55 + 0.45 * n.y) * cloudFade * gather;
+      float oLayer = opal * smoothstep(0.42, 0.98, r) * (0.55 + 0.45 * n.y) * cloudFade * gather * (1.0 - 0.85 * uClear);
       vec3 fire = opalFire(n.z * 1.6 + dot(lrd, p) * 1.1 + vParams.z);
       vec3 opalCol = mix(vec3(0.97, 0.94, 0.96), fire, 0.62 * min(uIrid, 1.0));
       opalCol = mix(opalCol, vColB, 0.25);
       if (sealed) opalCol = mix(vec3(0.95, 0.93, 0.9), vColA, 0.25);
 
+      float frontK = 1.0 - 0.6 * clearPh * (phClear - 0.5) * 2.6; // 사진 앞쪽 성운 · 리본도 엷게
+      nebula *= max(frontK, 0.25);
+      ribbon *= max(frontK, 0.35);
       vec3 em = col * (dens * cloud * 2.7)
               + nebCol * (uNebula * wNeb * nebula * coreGain * 4.2)
               + ribCol * (uRibbon * wRib * ribbon * coreGain * 4.4)
@@ -351,31 +392,51 @@ void main() {
           acc += T * starCell(p, lp, lrd, 8.5, starD * 0.8, sizePx * 0.7, 1.0, wClu, ft, last2) * coreGain * 0.6 * smoothstep(9.0, 16.0, vSteps) * uStarLayers;
         }
       }
-#ifdef HERO
-      if (!photoDone && uPhotoMode > 0.5 && t >= tP) {
+      if (!photoDone && t >= tP) {
         photoDone = true;
         vec3 hit = lp + prd * tP;
-        vec2 uv = vec2(dot(hit, uL), dot(hit, vL)) / uPhotoHalf;
+        vec2 uv = vec2(dot(hit, uL), dot(hit, vL)) / phHalf;
         vec2 aa = abs(uv);
-        float cr = 0.16;
-        float sd = length(max(aa - (1.0 - cr), 0.0)) - cr;
         float nn = texture(uNoise, vec3(uv * 0.33, 0.37) + vSeed.xyz).x;
-        float m;
-        if (uPhotoMode < 1.5) {
-          m = smoothstep(0.0, -0.1, sd) * uPhotoReveal;
+        // 사각 테두리 없이: 원 + 둥근 사각의 중간 모양으로 가장자리가 빛 속에 녹아든다 (얼굴 · 중심은 그대로)
+        float er = mix(length(uv), pow(pow(aa.x, 4.0) + pow(aa.y, 4.0), 0.25), 0.55) + (nn - 0.5) * 0.14;
+        float sd = er - 1.0;
+        // 기본(병 속 · D): 넓게 번지는 비네트 — 작은 구슬에서도 '빛 속 장면'으로 읽힘
+        float m = smoothstep(1.02, 0.3, er);
+#ifdef HERO
+        if (uPhotoMode < 0.5) {
+          m *= 1.0 - uPhotoReveal; // A 는 꺼내면 뒷벽 곡면으로
+        } else if (uPhotoMode < 1.5) {
+          m = mix(m, smoothstep(1.0, 0.86, er), uPhotoReveal); // B: 또렷한 사진 레이어 (가장자리만 살짝)
         } else if (uPhotoMode < 2.5) {
           float front = uPhotoReveal * 1.4 - (0.32 * length(uv) + 0.55 * nn);
-          m = smoothstep(0.03, -0.2 + nn * 0.1, sd) * smoothstep(0.0, 0.22, front);
+          m = mix(m, smoothstep(1.0, 0.6, er) * smoothstep(0.0, 0.22, front), uPhotoReveal); // C: 빛이 걷히며 보존된 장면처럼
         } else {
-          m = smoothstep(0.04, -0.32 + nn * 0.16, sd) * uPhotoReveal;
+          m = mix(m, smoothstep(1.0, 0.5, er), uPhotoReveal); // D: 별빛으로 녹아드는 넓은 가장자리
         }
-        vec3 ph = texture(uPhoto, uv * 0.5 + 0.5).rgb * 1.04;
-        float edge = smoothstep(-0.25, 0.02, sd);
-        ph = mix(ph, ph * (vColB * 0.6 + 0.55), 0.22 * edge);
-        acc += T * ph * m;
-        T *= 1.0 - m;
-      }
 #endif
+        vec2 tuv = vPhoto.xy + clamp(uv * 0.5 + 0.5, 0.0, 1.0) * vPhoto.zw;
+        vec3 ph = texture(uPhoto, tuv).rgb * 1.04;
+        // 작은 크기에서도 형태가 읽히도록 약간의 대비
+        float phL = dot(ph, vec3(0.299, 0.587, 0.114));
+        ph = max(mix(vec3(phL), ph, 1.08), 0.0);
+        ph = clamp((ph - 0.5) * 1.1 + 0.52, 0.0, 1.2);
+        // 병 속에서는 감정 색에 살짝 물들어 구슬과 하나로, 확대하면 사진 본래 색에 가깝게
+        float tintK = 0.34;
+#ifdef HERO
+        tintK = mix(0.34, 0.06, uPhotoReveal);
+#endif
+        ph = mix(ph, ph * (vColA * 0.55 + 0.6), tintK);
+        float edge = smoothstep(-0.45, 0.0, sd);
+        ph = mix(ph, ph * (vColB * 0.6 + 0.55), 0.22 * edge);
+        // 어두운 사진(야경 등)이 구슬 속에 검은 구멍처럼 보이지 않게: 그늘은 감정 빛으로 살짝 채우고,
+        // 어두운 부분은 뒤쪽 빛이 조금 비쳐 나오게 (밝은 부분은 또렷하게 가림)
+        float shadowK = (1.0 - smoothstep(0.05, 0.5, phL)) * 0.22;
+        ph += mix(vColB, vColA, 0.5) * shadowK;
+        float a = m * phStr;
+        acc += T * ph * a;
+        T *= 1.0 - a * mix(0.7, 0.92, smoothstep(0.08, 0.45, phL));
+      }
       t += dt;
     }
   }
@@ -389,21 +450,33 @@ void main() {
   vec3 outW = R * outD;
   vec3 tint = mix(vColB * 0.7 + 0.12, mix(vColB, vec3(1.0), 0.7), uClarity);
   vec3 through = throughEnv(outW) * tint * uThrough;
+  if (uClear > 0.0) {
+    vec3 envR = mix(envColor(outW, rough * 0.5), throughEnv(outW), 0.35);
+    // 맑은 유리라도 감정 색 유리를 지나온 빛 → 배경이 비쳐도 회색 · 우윳빛이 아니라 맑은 파스텔
+    vec3 glassCol = mix(mix(vColB, vColA, 0.35), vec3(1.0), 0.38);
+    through = mix(through, envR * glassCol * uThrough * 1.12, uClear * 0.6);
+  }
+  if (uGloss > 0.0) {
+    // 유리구슬은 빛을 모아 반대편 안쪽에 따뜻한 빛 자국을 남긴다
+    vec3 Ll = Rt * uLightDir;
+    float caus = pow(max(dot(normalize(pe), -Ll), 0.0), 5.0);
+    through += uLightColor * mix(vColB, vec3(1.0, 0.95, 0.86), 0.55) * caus * uGloss * 0.55 * (sealed ? 0.3 : 1.0);
+  }
   // 유리 두께감: 비스듬한 시선일수록 껍질 유리를 길게 지나며 살짝 물든다 (가장자리의 색 고리)
   float shellLen = hI > 0.0 ? max(tOut - (tExitIn - max(-bI - sqrt(max(hI, 0.0)), 0.0)), 0.0) : tOut;
   vec3 shellTint = mix(vec3(1.0), exp(-shellLen * (1.0 - mix(vColB, vColA, 0.35)) * 0.9), 0.55);
 #ifdef HERO
-  if (uHasPhoto > 0.5 && uPhotoMode < 0.5 && uPhotoReveal > 0.001) {
+  if (hasPh && uPhotoMode < 0.5 && uPhotoReveal > 0.001) {
     // 굴절 광선을 쓰면 사진이 뒤집히고 눌린다 → 곧은 시선으로 안쪽 뒷벽에 투영 (정면 투영이라 비율 · 얼굴 왜곡 없음)
     vec3 srd = normalize(Rt * rd);
     float bA = dot(lp, srd);
     float tA = -bA + sqrt(max(bA * bA - (dot(lp, lp) - RIN * RIN), 0.0));
     vec3 hitA = lp + srd * tA;
-    vec2 uv = vec2(dot(hitA, uL), dot(hitA, vL)) / (uPhotoHalf * 1.15);
+    vec2 uv = vec2(dot(hitA, uL), dot(hitA, vL)) / (phHalf * 1.15);
     vec2 aa = abs(uv);
     float sd = length(max(aa - 0.84, 0.0)) - 0.16;
     float m = smoothstep(0.0, -0.12, sd) * uPhotoReveal;
-    through = mix(through, texture(uPhoto, uv * 0.5 + 0.5).rgb, m);
+    through = mix(through, texture(uPhoto, vPhoto.xy + clamp(uv * 0.5 + 0.5, 0.0, 1.0) * vPhoto.zw).rgb, m);
   }
 #endif
 
@@ -419,6 +492,34 @@ void main() {
   float specPow = mix(1400.0, 90.0, clamp(rough * 3.5, 0.0, 1.0));
   float spec = pow(max(dot(rW, uLightDir), 0.0), specPow) * mix(5.0, 0.8, clamp(rough * 3.5, 0.0, 1.0));
   vec3 sheen = film * iridMask * 0.07;
+  vec3 extra = vec3(0.0);
+  if (uGloss > 0.0) {
+    float kd = max(dot(rW, uLightDir), 0.0);
+    // 아주 작고 선명한 햇살 점 + 부드러운 넓은 광택 + 반대쪽 보조광의 작은 푸른 하이라이트
+    float s2 = pow(kd, 4200.0) * 14.0 + pow(kd, 160.0) * 0.16;
+    float s3 = pow(max(dot(rW, normalize(vec3(-0.92, 0.22, 0.25))), 0.0), 900.0) * 1.1;
+    extra += (uLightColor * s2 + vec3(0.86, 0.92, 1.0) * s3) * uGloss;
+    // 가장자리의 섬세한 무지갯빛 (시점 · 회전에 따라 흐름, 형광색이 되지 않게 흰빛 쪽으로)
+    vec3 rimIr = mix(mix(thinFilm(fx * 1.3 + 0.2), opalFire(fx), 0.5), vec3(1.0), 0.3);
+    float rimM = pow(1.0 - cosi, 2.2) * uGloss * 0.3 * (sealed ? 0.3 : 1.0);
+    refl = mix(refl, refl * rimIr * 1.5, rimM);
+    extra += rimIr * rimM * 0.05;
+  }
+  if (uGlint > 0.0 && !sealed) {
+    // 유리 표면의 작은 반짝임: 미세면 하나하나가 빛을 눈 쪽으로 반사할 때만 → 회전 · 흔들림 · 시점에 따라 나타났다 사라짐
+    float gs = 6.0;
+    vec3 gc = floor(lp * gs);
+    vec3 gh = hash33(gc + vSeed.xyz * 31.0 + 3.1);
+    if (gh.x < 0.6) {
+      vec3 cpos = normalize((gc + 0.3 + 0.4 * hash33(gc.yzx + 1.7)) / gs);
+      vec3 mn = normalize(R * cpos + (gh - 0.5) * 0.55);
+      float on = smoothstep(0.94, 0.997, max(dot(reflect(rd, mn), uLightDir), 0.0));
+      float szg = (1.0 + 1.4 * gh.y) / max(vRpx, 1.0);
+      float qd = dot(lp - cpos, lp - cpos) / (szg * szg);
+      float tw = 0.65 + 0.35 * sin(uTime * (1.1 + gh.z * 1.8) + gh.y * 30.0);
+      extra += vec3(1.0, 0.97, 0.9) * (exp(-qd) * 3.2 + exp(-qd * 0.25) * 0.3) * on * tw * uGlint;
+    }
+  }
 
   float glassForm = 1.0;
   float sweep = 0.0;
@@ -431,6 +532,7 @@ void main() {
   vec3 pearl = opalFire(fx * 0.8 + ns * 0.5 + 0.15) * (0.25 + pow(1.0 - cosi, 1.3)) * opal * 0.42;
   vec3 col = inside * (1.0 - F * glassForm) + (refl * F + uLightColor * spec + sheen + pearl) * glassForm;
   col += vec3(1.0, 0.93, 0.8) * sweep * 0.6 * (0.3 + 0.7 * (1.0 - cosi));
+  col += extra * glassForm;
   col *= mix(1.0, 0.6, uDim * (1.0 - vState.x));
   float alpha = 1.0;
 #ifdef HERO

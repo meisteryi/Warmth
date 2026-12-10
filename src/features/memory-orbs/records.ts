@@ -18,8 +18,10 @@ export interface OrbRecord {
   dateLabel: string;
   title: string;
   authorName: string;
-  /** 열람 가능할 때만 */
+  /** 열람 가능할 때만 — 대표 사진 (= photoUrls[0]) */
   photoUrl?: string;
+  /** 열람 가능할 때만 — 구슬을 꺼냈을 때 넘겨 볼 수 있는 사진 (최대 5장). 봉인 편지는 항상 비어 있음 */
+  photoUrls?: string[];
   photoCount: number;
 }
 
@@ -35,8 +37,14 @@ export interface PieceLike {
   diary?: { stamp?: { id?: string; symbol?: string } | null; createdAt?: string; photos?: string[]; isWaxBroken?: boolean };
 }
 
+export const MAX_ORB_PHOTOS = 5;
+
 export function orbRecordFromPiece(p: PieceLike): OrbRecord {
   const sealed = !!p.sealed;
+  const list = sealed ? [] : (p.diary?.photos?.length ? p.diary.photos : p.photoUrl ? [p.photoUrl] : []).filter((u) => typeof u === 'string' && !!u);
+  // 대표 사진(photoUrl)이 따로 있으면 맨 앞에
+  if (!sealed && p.photoUrl && list[0] !== p.photoUrl) list.unshift(p.photoUrl);
+  const photoUrls = [...new Set(list)].slice(0, MAX_ORB_PHOTOS);
   return {
     id: p.diaryId || p.id,
     mood: sealed ? 'sealed' : moodFromStamp(p.diary?.stamp ?? null),
@@ -45,7 +53,8 @@ export function orbRecordFromPiece(p: PieceLike): OrbRecord {
     dateLabel: p.date,
     title: sealed ? '' : p.title,
     authorName: p.authorName,
-    photoUrl: sealed ? undefined : p.photoUrl,
+    photoUrl: sealed ? undefined : photoUrls[0],
+    photoUrls: sealed ? undefined : photoUrls,
     photoCount: sealed ? 0 : p.diary?.photos?.length ?? (p.photoUrl ? 1 : 0),
   };
 }

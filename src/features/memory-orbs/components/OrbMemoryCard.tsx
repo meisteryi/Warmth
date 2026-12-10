@@ -15,6 +15,8 @@ export default function OrbMemoryCard({
   visible,
   top,
   photoStatus,
+  photoIndex,
+  onPhotoStep,
   onOpenDiary,
   onClose,
 }: {
@@ -22,6 +24,9 @@ export default function OrbMemoryCard({
   visible: boolean;
   top: number;
   photoStatus: PhotoStatus;
+  /** 구슬에 담긴 사진 번호 (여러 장일 때 넘김) */
+  photoIndex?: { index: number; count: number };
+  onPhotoStep?: (step: 1 | -1) => void;
   onOpenDiary?: () => void;
   onClose: () => void;
 }) {
@@ -82,7 +87,37 @@ export default function OrbMemoryCard({
               // eslint-disable-next-line @next/next/no-img-element
               <img src={record.photoUrl} alt="" className="mt-3 h-20 w-28 object-cover rounded-xl border border-white/25 shadow-lg" />
             )}
-            {record.photoCount > 1 && <p className="mt-2 text-[10.5px] text-[#F3E3CF]/60">사진 {record.photoCount}장 · 모든 사진은 일기에서</p>}
+            {photoIndex && photoIndex.count > 1 && onPhotoStep ? (
+              <div className="mt-2.5 flex items-center gap-1" data-testid="orb-photo-pager">
+                <button
+                  type="button"
+                  aria-label="이전 사진"
+                  onClick={() => onPhotoStep(-1)}
+                  className="h-8 w-8 rounded-full text-[#F3E3CF]/75 text-sm active:scale-90 transition-transform"
+                >
+                  ‹
+                </button>
+                <div className="flex items-center gap-1.5" aria-label={`사진 ${photoIndex.count}장 중 ${photoIndex.index + 1}번째`} role="status">
+                  {Array.from({ length: photoIndex.count }, (_, k) => (
+                    <span
+                      key={k}
+                      aria-hidden="true"
+                      className={`block h-1.5 rounded-full transition-all duration-300 ${k === photoIndex.index ? 'w-3.5 bg-[#FFF1DE]/90' : 'w-1.5 bg-[#FFF1DE]/35'}`}
+                    />
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  aria-label="다음 사진"
+                  onClick={() => onPhotoStep(1)}
+                  className="h-8 w-8 rounded-full text-[#F3E3CF]/75 text-sm active:scale-90 transition-transform"
+                >
+                  ›
+                </button>
+              </div>
+            ) : (
+              record.photoCount > 1 && <p className="mt-2 text-[10.5px] text-[#F3E3CF]/60">사진 {record.photoCount}장 · 모든 사진은 일기에서</p>
+            )}
           </>
         )}
         <div className="mt-4 flex items-center gap-2">

@@ -17,6 +17,8 @@ export class OrbField {
   private aColC: THREE.InstancedBufferAttribute;
   private aParams: THREE.InstancedBufferAttribute;
   private aState: THREE.InstancedBufferAttribute;
+  /** 사진 썸네일 위치 (아틀라스 u0, v0, 너비, 높이) */
+  private aPhoto: THREE.InstancedBufferAttribute;
   private geometry: THREE.BufferGeometry;
 
   constructor(uniforms: OrbUniforms, capacity: number) {
@@ -38,12 +40,14 @@ export class OrbField {
     this.aColC = mk(3);
     this.aParams = mk(4);
     this.aState = mk(4);
+    this.aPhoto = mk(4);
     g.setAttribute('aSeed', this.aSeed);
     g.setAttribute('aColA', this.aColA);
     g.setAttribute('aColB', this.aColB);
     g.setAttribute('aColC', this.aColC);
     g.setAttribute('aParams', this.aParams);
     g.setAttribute('aState', this.aState);
+    g.setAttribute('aPhoto', this.aPhoto);
     this.geometry = g;
     this.material = createOrbFieldMaterial(uniforms);
     this.mesh = new THREE.InstancedMesh(g, this.material, this.capacity);
@@ -65,10 +69,11 @@ export class OrbField {
       this.aColC.setXYZ(i, l.colC[0], l.colC[1], l.colC[2]);
       this.aParams.setXYZW(i, l.params[0], l.params[1], l.params[2], l.params[3]);
       this.aState.setXYZW(i, 0, 0, sealed[i] ? 1 : 0, 0);
+      this.aPhoto.setXYZW(i, 0, 0, 0, 0);
     }
     this.count = n;
     this.mesh.count = n;
-    for (const a of [this.aSeed, this.aColA, this.aColB, this.aColC, this.aParams, this.aState]) {
+    for (const a of [this.aSeed, this.aColA, this.aColB, this.aColC, this.aParams, this.aState, this.aPhoto]) {
       a.clearUpdateRanges();
       a.needsUpdate = true;
     }
@@ -95,6 +100,20 @@ export class OrbField {
     if (i < 0 || i >= this.count) return;
     this.aState.setY(i, hidden ? 1 : 0);
     this.aState.needsUpdate = true;
+  }
+
+  /** 구슬 속 사진 연결 (rect = 아틀라스 좌표, null = 사진 없음). aState.w = 사진 비율 (0 = 없음) */
+  setPhoto(i: number, rect: readonly number[] | null, aspect = 1): void {
+    if (i < 0 || i >= this.count) return;
+    if (rect) this.aPhoto.setXYZW(i, rect[0], rect[1], rect[2], rect[3]);
+    else this.aPhoto.setXYZW(i, 0, 0, 0, 0);
+    this.aState.setW(i, rect ? Math.max(0.2, aspect) : 0);
+    this.aPhoto.needsUpdate = true;
+    this.aState.needsUpdate = true;
+  }
+
+  photoAspect(i: number): number {
+    return i >= 0 && i < this.count ? this.aState.getW(i) : 0;
   }
 
   isHidden(i: number): boolean {

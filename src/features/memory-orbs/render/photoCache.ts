@@ -14,6 +14,24 @@ export interface PhotoTex {
 
 export type PhotoResolver = (url: string) => HTMLCanvasElement | HTMLImageElement | ImageBitmap | null;
 
+/** 사진 원본 불러오기 (프리뷰 resolver → 일반 이미지). 실패 · 차단 시 null */
+export async function fetchImageSource(url: string, resolver?: PhotoResolver): Promise<CanvasImageSource | null> {
+  const custom = resolver?.(url);
+  if (custom) return custom;
+  if (typeof Image === 'undefined') return null;
+  const img = await new Promise<HTMLImageElement | null>((resolve) => {
+    const el = new Image();
+    el.decoding = 'async';
+    if (!url.startsWith('data:') && !url.startsWith('blob:')) el.crossOrigin = 'anonymous';
+    el.onload = () => resolve(el);
+    el.onerror = () => resolve(null);
+    el.src = url;
+  });
+  // 디코딩을 메인 스레드 밖에서 끝내 둔다 (그리기 순간의 멈춤 방지)
+  if (img?.decode) await img.decode().catch(() => {});
+  return img;
+}
+
 export class PhotoCache {
   private map = new Map<string, PhotoTex>();
   private pending = new Map<string, Promise<PhotoTex | null>>();
@@ -64,18 +82,8 @@ export class PhotoCache {
     return task;
   }
 
-  private async fetchSource(url: string): Promise<CanvasImageSource | null> {
-    const custom = this.resolver?.(url);
-    if (custom) return custom;
-    if (typeof Image === 'undefined') return null;
-    return new Promise((resolve) => {
-      const img = new Image();
-      img.decoding = 'async';
-      if (!url.startsWith('data:') && !url.startsWith('blob:')) img.crossOrigin = 'anonymous';
-      img.onload = () => resolve(img);
-      img.onerror = () => resolve(null);
-      img.src = url;
-    });
+  private fetchSource(url: string): Promise<CanvasImageSource | null> {
+    return fetchImageSource(url, this.resolver);
   }
 
   private toTexture(src: CanvasImageSource): PhotoTex | null {

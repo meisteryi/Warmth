@@ -1,10 +1,11 @@
 /**
- * 기억구슬 디자인 방향 A · B · C
- * 세 디자인은 같은 셰이더 프로그램을 공유하고 (셰이더 variant 증가 없음) 재질 파라미터만 다르다.
- * 단, 파라미터가 투명도 · 내부 공간감 · 입자 · 빛의 흐름 · 반사 표현을 각각 실제로 바꾸도록 설계했다.
+ * 기억구슬 디자인 — 사용자가 C(살아 있는 기억)를 기본 방향으로 확정 (2026-12-10).
+ * C1 = 확정 당시의 C 그대로 (보존), C2 = 투명도 · 유리 광택 강화, C3 = C2 + 내부 사진 투영 · 영롱한 반짝임
+ * 세 디자인은 같은 셰이더 프로그램을 공유하고 재질 파라미터만 다르다. 새 표현(gloss · clear · glint · photo)은
+ * 값이 0이면 셰이더에서 완전히 꺼지므로 C1 은 이전 C 와 같은 결과를 낸다.
  */
 
-export type OrbDesignId = 'A' | 'B' | 'C';
+export type OrbDesignId = 'C1' | 'C2' | 'C3';
 
 export interface OrbTuning {
   /** 유리 투명도 — 구슬 너머가 비치는 정도 */
@@ -43,6 +44,14 @@ export interface OrbTuning {
   through: number;
   /** 병 유리 불투명도 */
   jarOpacity: number;
+  /** 유리 광택: 선명한 이중 하이라이트 · 안쪽 빛 모임(커스틱) · 가장자리 무지갯빛 */
+  gloss: number;
+  /** 맑음: 안쪽 색을 중심에 모으고 가장자리를 투명하게, 구슬 너머 방을 굴절해 비춤 (뿌연 사탕 느낌 감소) */
+  clear: number;
+  /** 표면 반짝임(시점 · 회전에 따라 나타나는 유리 표면의 작은 빛) + 가끔 선명해지는 내부 별빛 */
+  glint: number;
+  /** 병 속 구슬의 내부 사진 투영 세기 (0 = 꺼낸 구슬에서만 사진) */
+  photo: number;
 }
 
 export interface OrbDesign {
@@ -54,30 +63,30 @@ export interface OrbDesign {
 }
 
 export const ORB_DESIGNS: Record<OrbDesignId, OrbDesign> = {
-  A: {
-    id: 'A',
-    name: '별빛 유리',
-    en: 'Starlight Glass',
-    summary: '가장 맑고 투명. 깊은 공간 속 작은 별가루와 은은한 빛',
-    tuning: { clarity: 0.95, rough: 0.02, ior: 1.52, irid: 0.22, core: 0.95, density: 0.32, stars: 0.6, starSize: 1.0, twinkle: 1.2, flow: 0.35, glow: 1.0, env: 1.0, opal: 0, ribbon: 0.35, nebula: 0.75, sat: 1.0, through: 0.56, jarOpacity: 0.5 },
-  },
-  B: {
-    id: 'B',
-    name: '달콤한 오팔',
-    en: 'Sweet Opal',
-    summary: '유백색과 투명함의 조합. 각도마다 핑크 · 라벤더 · 골드가 비치는 진주 광택, 흐르는 빛의 리본',
-    tuning: { clarity: 0.6, rough: 0.06, ior: 1.47, irid: 0.95, core: 0.95, density: 0.6, stars: 0.22, starSize: 0.9, twinkle: 0.8, flow: 0.45, glow: 1.0, env: 1.05, opal: 0.62, ribbon: 1.15, nebula: 0.4, sat: 0.92, through: 0.8, jarOpacity: 0.5 },
-  },
-  C: {
-    id: 'C',
-    name: '살아 있는 기억',
+  C1: {
+    id: 'C1',
+    name: '현재 C',
     en: 'Living Memory',
-    summary: '풍부한 내부 색과 중심에서 천천히 흐르는 빛. 감정 색이 가장 또렷',
-    tuning: { clarity: 0.72, rough: 0.03, ior: 1.5, irid: 0.3, core: 1.3, density: 1.1, stars: 0.32, starSize: 1.0, twinkle: 1.0, flow: 0.6, glow: 1.15, env: 0.95, opal: 0.1, ribbon: 0.6, nebula: 1.2, sat: 1.15, through: 0.6, jarOpacity: 0.5 },
+    summary: '확정 당시의 C 그대로: 풍부한 내부 색과 중심에서 천천히 흐르는 빛',
+    tuning: { clarity: 0.72, rough: 0.03, ior: 1.5, irid: 0.3, core: 1.3, density: 1.1, stars: 0.32, starSize: 1.0, twinkle: 1.0, flow: 0.6, glow: 1.15, env: 0.95, opal: 0.1, ribbon: 0.6, nebula: 1.2, sat: 1.15, through: 0.6, jarOpacity: 0.5, gloss: 0, clear: 0, glint: 0, photo: 0 },
+  },
+  C2: {
+    id: 'C2',
+    name: '맑은 유리',
+    en: 'Living Memory · Clear',
+    summary: 'C 의 색감 + 더 맑은 유리 · 선명한 반사 · 중심과 가장자리의 깊이감',
+    tuning: { clarity: 0.9, rough: 0.012, ior: 1.52, irid: 0.42, core: 1.3, density: 0.82, stars: 0.34, starSize: 1.0, twinkle: 0.9, flow: 0.55, glow: 1.1, env: 1.0, opal: 0.0, ribbon: 0.65, nebula: 1.15, sat: 1.12, through: 0.62, jarOpacity: 0.5, gloss: 1.0, clear: 0.75, glint: 0.55, photo: 0 },
+  },
+  C3: {
+    id: 'C3',
+    name: '기억을 담은 보석',
+    en: 'Living Memory · Jewel',
+    summary: 'C2 + 병 속에서도 은은히 비치는 일기 사진 · 표면과 내부가 구분되는 영롱한 반짝임',
+    tuning: { clarity: 0.92, rough: 0.01, ior: 1.52, irid: 0.5, core: 1.25, density: 0.74, stars: 0.4, starSize: 1.0, twinkle: 0.85, flow: 0.5, glow: 1.1, env: 1.0, opal: 0.0, ribbon: 0.6, nebula: 1.05, sat: 1.12, through: 0.62, jarOpacity: 0.5, gloss: 1.0, clear: 0.85, glint: 1.0, photo: 0.88 },
   },
 };
 
-export const ORB_DESIGN_IDS: OrbDesignId[] = ['A', 'B', 'C'];
+export const ORB_DESIGN_IDS: OrbDesignId[] = ['C1', 'C2', 'C3'];
 
 /** 조정 패널 슬라이더 정의 (프리뷰 전용) */
 export const TUNING_SLIDERS: { key: keyof OrbTuning; label: string; min: number; max: number; step: number }[] = [
@@ -99,6 +108,10 @@ export const TUNING_SLIDERS: { key: keyof OrbTuning; label: string; min: number;
   { key: 'sat', label: '채도', min: 0.4, max: 1.6, step: 0.01 },
   { key: 'through', label: '구슬 너머 밝기', min: 0.2, max: 1.2, step: 0.01 },
   { key: 'jarOpacity', label: '병 불투명도', min: 0, max: 1, step: 0.01 },
+  { key: 'gloss', label: '유리 광택', min: 0, max: 1.5, step: 0.01 },
+  { key: 'clear', label: '맑음 · 깊이', min: 0, max: 1, step: 0.01 },
+  { key: 'glint', label: '표면 반짝임', min: 0, max: 1.5, step: 0.01 },
+  { key: 'photo', label: '병 속 사진 투영', min: 0, max: 1, step: 0.01 },
 ];
 
 export function tuningOf(id: OrbDesignId): OrbTuning {
@@ -106,7 +119,6 @@ export function tuningOf(id: OrbDesignId): OrbTuning {
 }
 
 /**
- * 앱 기본 디자인 — 사용자가 프리뷰에서 최종 선택하기 전까지의 임시값 (운영 반영 전 확정 필요)
- * C(살아 있는 기억)가 감정 색 구분이 가장 또렷하고 원래 기억구슬 개념에 가장 가깝다.
+ * 앱 기본 디자인 — C 계열 확정. C1/C2/C3 중 최종안은 사용자가 iPhone 프리뷰에서 결정 (그 전까지 C3 를 임시 기본값으로)
  */
-export const DEFAULT_ORB_DESIGN: OrbDesignId = 'C';
+export const DEFAULT_ORB_DESIGN: OrbDesignId = 'C3';

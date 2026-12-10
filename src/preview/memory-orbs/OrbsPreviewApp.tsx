@@ -13,9 +13,9 @@ type Tab = 'jar' | 'gallery';
 export default function OrbsPreviewApp() {
   const [q] = useState(() => new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search));
   const [tab, setTab] = useState<Tab>(() => (q.get('tab') === 'gallery' ? 'gallery' : 'jar'));
-  const [design, setDesign] = useState<OrbDesignId>(() => (['A', 'B', 'C'].includes(q.get('design') ?? '') ? (q.get('design') as OrbDesignId) : DEFAULT_ORB_DESIGN));
+  const [design, setDesign] = useState<OrbDesignId>(() => ((ORB_DESIGN_IDS as readonly string[]).includes(q.get('design') ?? '') ? (q.get('design') as OrbDesignId) : DEFAULT_ORB_DESIGN));
   const [backdrop, setBackdrop] = useState<OrbBackdrop>(() => (q.get('bg') === 'night' ? 'night' : 'warm'));
-  const [tunings, setTunings] = useState<Record<OrbDesignId, OrbTuning>>(() => ({ A: tuningOf('A'), B: tuningOf('B'), C: tuningOf('C') }));
+  const [tunings, setTunings] = useState<Record<OrbDesignId, OrbTuning>>(() => Object.fromEntries(ORB_DESIGN_IDS.map((id) => [id, tuningOf(id)])) as Record<OrbDesignId, OrbTuning>);
   const onTuning = useCallback((id: OrbDesignId, t: OrbTuning) => setTunings((prev) => ({ ...prev, [id]: t })), []);
 
   return (
