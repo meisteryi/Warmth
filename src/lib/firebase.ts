@@ -6,7 +6,7 @@ import {
   persistentMultipleTabManager,
   connectFirestoreEmulator
 } from 'firebase/firestore';
-import { getAuth } from 'firebase/auth';
+import { getAuth, signInAnonymously, type User } from 'firebase/auth';
 import { getStorage } from 'firebase/storage';
 import { getSecureFirebaseConfig } from './secureKeys';
 
@@ -46,6 +46,31 @@ if (EMULATOR_HOST) {
 export const db = firestoreDb;
 export const auth = getAuth(app);
 export const storage = getStorage(app);
+
+let authInitPromise: Promise<User | null> | null = null;
+
+/**
+ * 무중단 Firebase 익명 인증 보장 헬퍼
+ * - 이미 로그인된 세션이 있으면 즉시 반환
+ * - 에뮬레이터 환경이거나 콘솔에서 익명 로그인이 아직 비활성 상태면 null을 반환해 기존 사용자 접근을 차단하지 않음
+ */
+export async function ensureFirebaseAuth(): Promise<User | null> {
+  if (typeof window === 'undefined' || EMULATOR_HOST) return null;
+  if (auth.currentUser) return auth.currentUser;
+  if (authInitPromise) return authInitPromise;
+
+  authInitPromise = signInAnonymously(auth)
+    .then((cred) => cred.user)
+    .catch((err) => {
+      console.warn('[Firebase Auth] anonymous sign-in skipped:', err?.code || err);
+      return null;
+    })
+    .finally(() => {
+      authInitPromise = null;
+    });
+
+  return authInitPromise;
+}
 
 export { doc, setDoc, updateDoc, collection, getDoc, getDocs } from 'firebase/firestore';
 

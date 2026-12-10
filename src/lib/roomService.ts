@@ -16,7 +16,7 @@ import {
   limit,
   Unsubscribe 
 } from 'firebase/firestore';
-import { db } from './firebase';
+import { db, ensureFirebaseAuth } from './firebase';
 import { DiaryData, DiaryReaction, MonthlyRecapData, RoomData, sanitizeDiaryReaction, sortDiariesWithAlternatingAuthors } from '@/types/diary';
 import { 
   encryptDiaryData, 
@@ -256,6 +256,8 @@ export function isRoomUnmatchedExpired(room: Partial<RoomData> | null | undefine
 
 // 1. 방 생성 (6자리 난수 코드 발급, 128비트 암호학적 솔트 발급 및 충돌 방지 루프)
 export async function createRoomInFirestore(creatorNickname: string): Promise<string> {
+  // Phase 2 보안 규칙(request.auth != null) 호환을 위해 익명 인증 선행 보장
+  const authUser = await ensureFirebaseAuth();
   // 방 생성 시 이 탭의 고유 UID를 신규 발급하여 동일 브라우저의 다른 창과 충돌 방지
   const myUid = createNewTabUserId('CREATOR');
   
@@ -291,6 +293,7 @@ export async function createRoomInFirestore(creatorNickname: string): Promise<st
     status: 'WAITING_PARTNER',
     currentTurn: '', // 파트너 입장 시 파트너(방장이 아닌 사람)에게 첫 턴 부여
     members: [myUid],
+    ...(authUser?.uid ? { authMap: { [authUser.uid]: myUid } } : {}),
     memberInfo: {
       [myUid]: {
         nickname: creatorNickname || '나',
@@ -323,6 +326,9 @@ export async function joinRoomInFirestore(
       message: `연속된 코드 입력 실패로 보안 잠금 상태입니다. ${rateLimit.remainingSec}초 후에 다시 시도해주세요.`,
     };
   }
+
+  // Phase 2 보안 규칙(request.auth != null) 호환을 위해 익명 인증 선행 보장
+  const authUser = await ensureFirebaseAuth();
 
   let myUid = getOrCreateUserId();
   const roomRef = doc(db, 'rooms', roomCode);
@@ -389,6 +395,7 @@ export async function joinRoomInFirestore(
     await updateDoc(roomRef, {
       members: updatedMembers,
       memberInfo: updatedMemberInfo,
+      ...(authUser?.uid ? { [`authMap.${authUser.uid}`]: myUid } : {}),
       currentTurn: updatedTurn,
       status: 'MATCHED',
       lastDisconnection: null,
@@ -437,6 +444,7 @@ export async function joinRoomInFirestore(
     status: 'MATCHED',
     members: updatedMembers,
     memberInfo: updatedMemberInfo,
+    ...(authUser?.uid ? { [`authMap.${authUser.uid}`]: myUid } : {}),
     currentTurn: myUid, // 코드로 입장한 방장이 아닌 사람이 첫 편지 작성 턴을 가짐
     lastDisconnection: null,
     matchedAt: room.matchedAt || new Date().toISOString(),
@@ -1335,6 +1343,53 @@ export async function saveMonthlyRecapToRoom(
     });
   } catch (e) {
     console.warn('Failed to save monthly recap to Firestore:', e);
+  }
+}
+
+/**
+ * 16. 무중단 Firebase Auth UID ↔ 방 멤버 슬롯 바인딩 (Phase 1)
+ * - Firebase 콘솔에서 익명 로그인이 활성화된 경우, 현재 기기의 Firebase Auth UID를
+ *   방 문서의 authMap[authUid] = memberUid 로 안전하게 연결한다.
+ * - 기존 멤버 슬롯(최대 2명) 외의 외부인 등록은 차단한다.
+ * - 익명 로그인이 아직 비활성 상태이면 조용히 no-op 으로 종료해 기존 앱 동작에 영향이 없다.
+ */
+export async function bindAuthUidToRoom(
+  roomCode: string,
+  memberUid: string
+): Promise<boolean> {
+  if (!roomCode || !memberUid || roomCode === '777777' || typeof window === 'undefined') {
+    return false;
+  }
+  try {
+    const user = await ensureFirebaseAuth();
+    if (!user?.uid) return false;
+
+    const roomRef = doc(db, 'rooms', roomCode);
+    const snap = await getDoc(roomRef);
+    if (!snap.exists()) return false;
+
+    const room = snap.data() as RoomData;
+    const isKnownMember =
+      Boolean(room.memberInfo?.[memberUid]) ||
+      (Array.isArray(room.members) && room.members.includes(memberUid));
+    if (!isKnownMember) return false;
+
+    const currentAuthMap = room.authMap || {};
+    if (currentAuthMap[user.uid] === memberUid) return true;
+
+    // 다른 authUid가 이미 2개 슬롯을 모두 점유 중이면 외부인 무단 등록 차단
+    const distinctBoundSlots = new Set(Object.values(currentAuthMap));
+    if (distinctBoundSlots.size >= 2 && !distinctBoundSlots.has(memberUid)) {
+      return false;
+    }
+
+    await updateDoc(roomRef, {
+      [`authMap.${user.uid}`]: memberUid,
+    });
+    return true;
+  } catch (e) {
+    console.warn('[Firebase Auth] bindAuthUidToRoom skipped:', e);
+    return false;
   }
 }
 

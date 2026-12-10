@@ -1,0 +1,32 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isValidRoomCode(code) {
+      return code is string && code.matches('^[0-9]{6}$');
+    }
+
+    function isValidPhotoName(fileName) {
+      return fileName is string &&
+             fileName.size() <= 120 &&
+             fileName.matches('^[a-zA-Z0-9._-]+\\.(jpg|jpeg|png|webp)$');
+    }
+
+    // 교환일기 원본 사진 및 기억구슬 썸네일 ({photoId}.jpg, {photoId}_t.jpg)
+    // - 이미지 Content-Type 및 5MB 이하만 업로드 허용, 기존 파일 덮어쓰기/삭제 차단
+    // - Firebase 익명 인증 활성화 + 기존 커플 authMap 바인딩 완료 후 Phase 2에서 request.auth != null + 방 멤버 검증으로 강화 예정
+    match /rooms/{roomCode}/photos/{fileName} {
+      allow get: if isValidRoomCode(roomCode) && isValidPhotoName(fileName);
+      allow list: if false;
+      allow create: if isValidRoomCode(roomCode) &&
+                       isValidPhotoName(fileName) &&
+                       request.resource.size <= 5 * 1024 * 1024 &&
+                       request.resource.contentType.matches('image/.*');
+      allow update, delete: if false;
+    }
+
+    // 기본 거부 원칙 (Default Deny)
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

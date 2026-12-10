@@ -69,11 +69,12 @@ import {
   getPartnerMemberInfo,
   updateUserProfileInFirestore,
   isRoomUnmatchedExpired,
-  backfillRoomDiariesWarmthOnce
+  backfillRoomDiariesWarmthOnce,
+  bindAuthUidToRoom
 } from '@/lib/roomService';
 import { decryptDiaryData, decryptKnockData } from '@/lib/crypto';
 import { doc, getDoc, deleteDoc } from 'firebase/firestore';
-import { db } from '@/lib/firebase';
+import { db, ensureFirebaseAuth } from '@/lib/firebase';
 import {
   registerServiceWorker,
   subscribeToWebPush,
@@ -260,6 +261,7 @@ export default function HomePage() {
   });
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isMounted, setIsMounted] = useState(false);
+  const [isAuthReady, setIsAuthReady] = useState(false);
   const [showSplash, setShowSplash] = useState(true);
 
   // 실시간 노크 수신 상태
@@ -566,6 +568,8 @@ export default function HomePage() {
 
         (async () => {
           try {
+            await ensureFirebaseAuth();
+            setIsAuthReady(true);
             const roomRef = doc(db, 'rooms', savedRoom);
             const snap = await getDoc(roomRef);
             if (snap.exists()) {
@@ -605,8 +609,9 @@ export default function HomePage() {
                 }
               }
 
-              // 본인 실제 방 UID 바인딩 완료 후 푸시 구독 동기화 (3번째 멤버 키 생성으로 인한 보안 규칙 거부 원천 방지)
+              // 본인 실제 방 UID 바인딩 완료 후 푸시 구독 동기화 및 Firebase Auth UID 무중단 바인딩
               syncPushSubscriptionRef.current(savedRoom);
+              void bindAuthUidToRoom(savedRoom, getOrCreateUserId());
 
               // 🍎 24시간 동안 매칭되지 않고 방치된 미연결 방인지 안전 검증 (연결된 방은 절대 만료되지 않음)
               if (isRoomUnmatchedExpired(loadedRoomData)) {
@@ -662,16 +667,19 @@ export default function HomePage() {
             console.warn('Auto-reconnect failed:', err);
           }
         })();
+      } else {
+        void ensureFirebaseAuth().finally(() => setIsAuthReady(true));
       }
     } catch (e) {
       console.warn('Failed to load session:', e);
+      queueMicrotask(() => setIsAuthReady(true));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // 실시간 Firestore 룸 및 일기 구독 (상대방의 노크 및 새 일기 실시간 감지 + E2EE 복호화 + 웹 푸시 알림)
   useEffect(() => {
-    if (!roomCode) return;
+    if (!roomCode || !isAuthReady) return;
     const myUid = getOrCreateUserId();
 
     // 기존 저장된 편지들에 대해 1회 한정 Gemini AI 온기 온도·코멘트·해시태그 자동 적용
@@ -953,7 +961,7 @@ export default function HomePage() {
         diaryUnsubRef.current = null;
       }
     };
-  }, [roomCode, userName, partnerName, showToast, syncPushSubscription]);
+  }, [roomCode, isAuthReady, userName, partnerName, showToast, syncPushSubscription]);
 
   // 모바일 PWA 환경 백그라운드 복귀(잠금 해제, 앱 전환) 시 최신 방/일기 즉각 재검증
   useEffect(() => {
@@ -1016,6 +1024,7 @@ export default function HomePage() {
     setUserName(me);
     setPartnerName(partner);
     syncPushSubscription(code);
+    void bindAuthUidToRoom(code, getOrCreateUserId());
 
     const detectedRole = role || (userRole === 'PARTNER' ? 'PARTNER' : 'CREATOR');
     setUserRole(detectedRole);
@@ -1118,7 +1127,8 @@ export default function HomePage() {
                 partner.info.pushSubscription,
                 '💔 일기장 연결 해제 알림',
                 `${userName} 님이 일기장 연결을 해제했습니다.`,
-                `warmth-leave-${Date.now()}`
+                `warmth-leave-${Date.now()}`,
+                targetRoomCode
               );
             }
           }
@@ -1205,7 +1215,8 @@ export default function HomePage() {
               partner.info.pushSubscription,
               '💌 편지 개봉 알림',
               `${userName} 님이 내가 보낸 편지의 실링 왁스를 개봉했습니다! 💖`,
-              `warmth-unseal-${diary.diaryId}`
+              `warmth-unseal-${diary.diaryId}`,
+              targetRoomCode || undefined
             );
           }
         }
@@ -1266,7 +1277,8 @@ export default function HomePage() {
               partner.info.pushSubscription,
               '📬 새 편지가 도착했습니다!',
               `${userName} 님이 비밀 편지를 봉인하여 보냈습니다.`,
-              `warmth-diary-${updated.diaryId}`
+              `warmth-diary-${updated.diaryId}`,
+              targetRoomCode
             );
           }
         }
@@ -1329,7 +1341,8 @@ export default function HomePage() {
                 partner.info.pushSubscription,
                 '📌 포스트잇 마음 알림',
                 `${userName} 님이 ${targetTitle}편지에 ${reaction.emoji} 포스트잇을 남겼어요${commentPreview}`,
-                `warmth-reaction-${diaryId}`
+                `warmth-reaction-${diaryId}`,
+                activeRoomCode
               );
             }
           }
@@ -1363,7 +1376,8 @@ export default function HomePage() {
               partner.info.pushSubscription,
               `🔔 ${userName} 님의 노크가 도착했습니다!`,
               cleanMessage,
-              `warmth-knock-${Date.now()}`
+              `warmth-knock-${Date.now()}`,
+              targetRoomCode
             );
           }
         }

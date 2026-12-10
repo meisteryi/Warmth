@@ -418,6 +418,10 @@ export interface RoomData {
   status: 'MATCHED' | 'WAITING_PARTNER' | 'DISCONNECTED';
   currentTurn: string; // author UID
   members: string[];
+  /** Firebase Auth UID -> 방 멤버 슬롯 UID 매핑 (최대 2인, 서버 수준 접근 제어 전환용) */
+  authMap?: {
+    [authUid: string]: string;
+  };
   memberInfo: {
     [uid: string]: {
       nickname: string;

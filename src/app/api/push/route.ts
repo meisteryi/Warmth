@@ -1,5 +1,101 @@
 import { NextResponse } from 'next/server';
 import webpush from 'web-push';
+import { cert, getApps, initializeApp, type App } from 'firebase-admin/app';
+import { getFirestore } from 'firebase-admin/firestore';
+
+export const runtime = 'nodejs';
+
+const ALLOWED_PUSH_HOST_SUFFIXES = [
+  'fcm.googleapis.com',
+  'android.googleapis.com',
+  'updates.push.services.mozilla.com',
+  'push.services.mozilla.com',
+  'push.apple.com',
+  'notify.windows.com',
+];
+
+function isAllowedPushEndpoint(endpoint: string): boolean {
+  try {
+    const parsed = new URL(endpoint);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return ALLOWED_PUSH_HOST_SUFFIXES.some(
+      (suffix) => host === suffix || host.endsWith(`.${suffix}`)
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isAllowedOrigin(req: Request): boolean {
+  const origin = req.headers.get('origin');
+  if (!origin) return true; // 네이티브/동일 출처 서버 호출 허용
+  try {
+    const parsed = new URL(origin);
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'warmth-swart.vercel.app' || host.endsWith('.vercel.app')) return true;
+    if (host === 'localhost' || host === '127.0.0.1') return true;
+    if (parsed.protocol === 'capacitor:' || parsed.protocol === 'ionic:') return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function getAdminAppIfConfigured(): App | null {
+  const raw = (process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '').trim();
+  if (!raw) return null;
+  const existing = getApps().find((a) => a.name === 'warmth-push-verify');
+  if (existing) return existing;
+  try {
+    const sa = JSON.parse(raw) as { project_id: string; client_email: string; private_key: string };
+    return initializeApp(
+      {
+        credential: cert({
+          projectId: sa.project_id,
+          clientEmail: sa.client_email,
+          privateKey: sa.private_key.replace(/\\n/g, '\n'),
+        }),
+        projectId: sa.project_id,
+      },
+      'warmth-push-verify'
+    );
+  } catch (err) {
+    console.warn('[WebPush] Admin init skipped:', err);
+    return null;
+  }
+}
+
+async function isRegisteredRoomEndpoint(roomCode: string, endpoint: string): Promise<boolean> {
+  if (!/^[0-9]{6}$/.test(roomCode)) return false;
+  const adminApp = getAdminAppIfConfigured();
+  if (!adminApp) return true; // 로컬 개발(Admin 키 미설정) 시에만 통과
+  try {
+    const db = getFirestore(adminApp);
+    const snap = await db.collection('rooms').doc(roomCode).get();
+    if (!snap.exists) return false;
+    const data = snap.data() as {
+      memberInfo?: Record<string, { pushSubscription?: string | { endpoint?: string } }>;
+    };
+    const members = Object.values(data.memberInfo || {});
+    for (const member of members) {
+      if (!member?.pushSubscription) continue;
+      try {
+        const sub =
+          typeof member.pushSubscription === 'string'
+            ? (JSON.parse(member.pushSubscription) as { endpoint?: string })
+            : member.pushSubscription;
+        if (sub?.endpoint === endpoint) return true;
+      } catch {
+        // ignore malformed entry
+      }
+    }
+    return false;
+  } catch (err) {
+    console.warn('[WebPush] Room endpoint verification error:', err);
+    return false;
+  }
+}
 
 function getVapidConfig() {
   const publicKey = (
@@ -37,9 +133,6 @@ function ensureVapidConfigured(): boolean {
   }
 }
 
-// GitHub Actions 정적 내보내기(output: export) 호환 및 Vercel 배포 호환
-export const dynamic = 'force-static';
-
 // 1. GET /api/push: 클라이언트가 VAPID Public Key를 동적으로 획득 (Vercel 환경변수 접두어 누락 대응)
 export async function GET() {
   const { publicKey, privateKey } = getVapidConfig();
@@ -58,9 +151,13 @@ export async function GET() {
   );
 }
 
-// 2. POST /api/push: 웹 푸시 발송
+// 2. POST /api/push: 웹 푸시 발송 (Origin · 공식 Push 도메인 · 등록된 방 멤버 구독 검증으로 오픈 릴레이 차단)
 export async function POST(req: Request) {
   try {
+    if (!isAllowedOrigin(req)) {
+      return NextResponse.json({ error: '허용되지 않은 요청 출처입니다.' }, { status: 403 });
+    }
+
     const configured = ensureVapidConfigured();
     if (!configured) {
       const { publicKey, privateKey } = getVapidConfig();
@@ -76,22 +173,39 @@ export async function POST(req: Request) {
       );
     }
 
-    const { subscription, title, body, icon, url, tag } = await req.json();
+    const { subscription, title, body, icon, url, tag, roomCode } = await req.json();
 
-    if (!subscription || !subscription.endpoint) {
+    if (!subscription || typeof subscription.endpoint !== 'string' || !isAllowedPushEndpoint(subscription.endpoint)) {
       return NextResponse.json(
         { error: '유효한 Web Push 구독 정보(subscription)가 필요합니다.' },
         { status: 400 }
       );
     }
 
+    // 운영 환경(FIREBASE_SERVICE_ACCOUNT_JSON 설정됨)에서는 실제 방 멤버의 등록된 구독 endpoint만 발송 허용
+    if (process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+      const cleanCode = typeof roomCode === 'string' ? roomCode.trim() : '';
+      const verified = await isRegisteredRoomEndpoint(cleanCode, subscription.endpoint);
+      if (!verified) {
+        return NextResponse.json(
+          { error: '등록된 방 멤버의 구독 정보가 아닙니다.' },
+          { status: 403 }
+        );
+      }
+    }
+
+    const safeTitle = String(title || '온기 (Warmth)').slice(0, 120);
+    const safeBody = String(body || '둘만의 일기장에 새로운 소식이 도착했습니다.').slice(0, 300);
+    const safeUrl = typeof url === 'string' && url.startsWith('/') && !url.startsWith('//') ? url.slice(0, 200) : '/';
+    const safeTag = typeof tag === 'string' ? tag.slice(0, 80) : 'warmth-notification';
+
     const payload = JSON.stringify({
-      title: title || '온기 (Warmth)',
-      body: body || '둘만의 일기장에 새로운 소식이 도착했습니다.',
-      icon: icon || '/icon-192.png',
+      title: safeTitle,
+      body: safeBody,
+      icon: typeof icon === 'string' && icon.startsWith('/') ? icon : '/icon-192.png',
       badge: '/icon-192.png',
-      tag: tag || 'warmth-notification',
-      url: url || '/',
+      tag: safeTag,
+      url: safeUrl,
     });
 
     await webpush.sendNotification(subscription, payload);

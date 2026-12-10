@@ -257,7 +257,8 @@ export async function sendServerWebPush(
   subscription: PushSubscription | PushSubscriptionJSON | Record<string, unknown> | string | null | undefined,
   title: string,
   body: string,
-  tag?: string
+  tag?: string,
+  roomCode?: string
 ): Promise<boolean> {
   if (!subscription) return false;
   try {
@@ -272,6 +273,7 @@ export async function sendServerWebPush(
         tag: tag || `warmth-${Date.now()}`,
         icon: '/icon-192.png',
         url: '/',
+        ...(roomCode ? { roomCode } : {}),
       }),
     });
     return res.ok;

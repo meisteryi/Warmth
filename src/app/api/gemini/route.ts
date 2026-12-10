@@ -4,8 +4,26 @@ import { getSecureGeminiKey } from '@/lib/secureKeys';
 // Vercel Serverless Function Timeout 설정 (Hobby 플랜 안전 기준 10초)
 export const maxDuration = 10;
 
+function isAllowedOrigin(req: Request): boolean {
+  const origin = req.headers.get('origin');
+  if (!origin) return true;
+  try {
+    const parsed = new URL(origin);
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'warmth-swart.vercel.app' || host.endsWith('.vercel.app')) return true;
+    if (host === 'localhost' || host === '127.0.0.1') return true;
+    if (parsed.protocol === 'capacitor:' || parsed.protocol === 'ionic:') return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export async function POST(req: Request) {
   try {
+    if (!isAllowedOrigin(req)) {
+      return NextResponse.json({ error: '허용되지 않은 요청 출처입니다.' }, { status: 403 });
+    }
     const { action, payload } = await req.json();
 
     // 1. 서버 환경변수 우선 조회, 없으면 볼트에서 안전하게 조회
