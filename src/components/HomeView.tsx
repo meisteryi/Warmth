@@ -50,6 +50,8 @@ interface HomeViewProps {
   onSendKnock: (message: string) => Promise<void> | void;
   onOpenSealedLetter: () => void;
   onOpenDiary: () => void;
+  /** 편지 위젯 아래에 끼워 넣는 확장 영역 (예: 오늘의 발견 카드) */
+  dailyDiscoverySlot?: React.ReactNode;
 }
 
 /**
@@ -122,6 +124,7 @@ export default function HomeView({
   onSendKnock,
   onOpenSealedLetter,
   onOpenDiary,
+  dailyDiscoverySlot,
 }: HomeViewProps) {
   const { language, t } = useLanguage();
   const [knockCooldown, setKnockCooldown] = useState(false);
@@ -751,6 +754,9 @@ export default function HomeView({
           </div>
         )}
       </motion.div>
+
+      {/* 2-1. 확장 영역 (오늘의 발견 등) */}
+      {dailyDiscoverySlot}
 
       {/* 3. 오늘의 추천 글감 & 둘만의 서재 바로가기 그리드 */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
