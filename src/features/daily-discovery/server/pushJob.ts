@@ -10,6 +10,7 @@
  * firebase-admin 의존성을 직접 import 하지 않고 Firestore 인스턴스를 주입받는다 → 에뮬레이터 테스트 가능.
  */
 import { getKstDateKey, isTodayDiscoveryArrived } from '../schedule';
+import { getGratitudeArrivalMs, getWeekKeyForDate } from '../../weekly-gratitude/schedule';
 
 export const INACTIVE_PUSH_CUTOFF_DAYS = 14;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -40,12 +41,15 @@ export interface PushJobResult {
   expired: number;
   failed: number;
   skippedRooms: { already: number; inactive: number; noRecipients: number };
+  /** 감사일기(일요일 08:00) 알림을 선점한 방 수 */
+  gratitudeClaimed: number;
 }
 
 interface MemberInfoLike {
   nickname?: string;
   pushSubscription?: string | Record<string, unknown> | null;
   questionPrefs?: { notify?: boolean; language?: 'ko' | 'en' };
+  gratitudePrefs?: { notify?: boolean };
   lastActiveAt?: string;
 }
 
@@ -55,7 +59,8 @@ interface RoomLike {
   memberInfo?: Record<string, MemberInfoLike>;
   updatedAt?: unknown;
   matchedAt?: string;
-  dailyQuestion?: { pushSentDateKey?: string };
+  dailyQuestion?: { pushSentDateKey?: string | null };
+  gratitude?: { pushSentWeekKey?: string | null };
 }
 
 const MESSAGES: Record<'ko' | 'en', Omit<PushMessage, 'tag' | 'url'>> = {
@@ -65,6 +70,32 @@ const MESSAGES: Record<'ko' | 'en', Omit<PushMessage, 'tag' | 'url'>> = {
 
 export function buildDailyQuestionPush(dateKey: string, lang: 'ko' | 'en' = 'ko'): PushMessage {
   return { ...MESSAGES[lang], tag: `daily-question-${dateKey}`, url: '/' };
+}
+
+const GRATITUDE_MESSAGES: Record<'ko' | 'en', Omit<PushMessage, 'tag' | 'url'>> = {
+  ko: { title: '온기 · 감사 노트', body: '이번 주 감사 노트가 도착했어요. 한 주의 고마운 순간을 적어 보세요.' },
+  en: { title: 'Warmth · Gratitude note', body: "This week's gratitude note has arrived." },
+};
+const SUNDAY_MESSAGES: Record<'ko' | 'en', Omit<PushMessage, 'tag' | 'url'>> = {
+  ko: { title: '온기', body: '오늘의 질문과 이번 주 감사 노트가 도착했어요.' },
+  en: { title: 'Warmth', body: "Today's question and this week's gratitude note have arrived." },
+};
+
+export function buildGratitudePush(weekKey: string, lang: 'ko' | 'en' = 'ko'): PushMessage {
+  return { ...GRATITUDE_MESSAGES[lang], tag: `weekly-gratitude-${weekKey}`, url: '/' };
+}
+
+/** 일요일: 질문 · 감사 노트가 함께 도착하면 알림 하나로 */
+export function buildSundayPush(dateKey: string, lang: 'ko' | 'en' = 'ko'): PushMessage {
+  return { ...SUNDAY_MESSAGES[lang], tag: `warmth-sunday-${dateKey}`, url: '/' };
+}
+
+/** 오늘이 감사 노트 도착 일요일(08:00 이후)이면 그 주 키 */
+export function dueGratitudeWeekKey(nowMs: number): string | null {
+  const today = getKstDateKey(nowMs);
+  const weekKey = getWeekKeyForDate(today);
+  if (new Date(`${today}T00:00:00Z`).getUTCDay() !== 0) return null;
+  return nowMs >= getGratitudeArrivalMs(weekKey) ? weekKey : null;
 }
 
 function toMs(value: unknown): number {
@@ -107,14 +138,27 @@ function parseSubscription(raw: MemberInfoLike['pushSubscription']): Record<stri
   }
 }
 
-export function listPushRecipients(room: RoomLike): { uid: string; subscription: Record<string, unknown>; lang: 'ko' | 'en' }[] {
-  const out: { uid: string; subscription: Record<string, unknown>; lang: 'ko' | 'en' }[] = [];
+export interface PushRecipient {
+  uid: string;
+  subscription: Record<string, unknown>;
+  lang: 'ko' | 'en';
+  /** 오늘의 질문 알림을 받는지 */
+  question: boolean;
+  /** 감사일기 알림을 받는지 */
+  gratitude: boolean;
+}
+
+export function listPushRecipients(room: RoomLike): PushRecipient[] {
+  const out: PushRecipient[] = [];
   for (const uid of room.members ?? []) {
     const info = room.memberInfo?.[uid];
-    if (!info || info.questionPrefs?.notify === false) continue;
+    if (!info) continue;
+    const question = info.questionPrefs?.notify !== false;
+    const gratitude = info.gratitudePrefs?.notify !== false;
+    if (!question && !gratitude) continue;
     const subscription = parseSubscription(info.pushSubscription);
     if (!subscription) continue;
-    out.push({ uid, subscription, lang: info.questionPrefs?.language === 'en' ? 'en' : 'ko' });
+    out.push({ uid, subscription, lang: info.questionPrefs?.language === 'en' ? 'en' : 'ko', question, gratitude });
   }
   return out;
 }
@@ -125,6 +169,10 @@ export async function runDailyQuestionPushJob(opts: {
   send: PushSender;
   /** 특정 방만 처리 (테스트용) */
   onlyRoomCodes?: string[];
+  /** 오늘의 질문 알림 (기본 켜짐) */
+  daily?: boolean;
+  /** 감사일기 일요일 알림 (기본 꺼짐 — 라우트가 기능 스위치에 따라 켠다) */
+  gratitude?: boolean;
 }): Promise<PushJobResult> {
   const { db, nowMs, send } = opts;
   const dateKey = getKstDateKey(nowMs);
@@ -136,15 +184,20 @@ export async function runDailyQuestionPushJob(opts: {
     expired: 0,
     failed: 0,
     skippedRooms: { already: 0, inactive: 0, noRecipients: 0 },
+    gratitudeClaimed: 0,
   };
-  if (!isTodayDiscoveryArrived(nowMs)) return { ...result, skipped: 'before-arrival' };
+  const dailyOn = opts.daily !== false && isTodayDiscoveryArrived(nowMs);
+  const gWeek = opts.gratitude ? dueGratitudeWeekKey(nowMs) : null;
+  if (!dailyOn && !gWeek) return { ...result, skipped: 'before-arrival' };
 
   const snap = await db.collection('rooms').where('status', '==', 'MATCHED').get();
   for (const roomDoc of snap.docs as { id: string; ref: unknown; data: () => RoomLike }[]) {
     if (opts.onlyRoomCodes && !opts.onlyRoomCodes.includes(roomDoc.id)) continue;
     result.rooms += 1;
     const room = roomDoc.data();
-    if (room.dailyQuestion?.pushSentDateKey === dateKey) {
+    const needDaily = dailyOn && room.dailyQuestion?.pushSentDateKey !== dateKey;
+    const needGratitude = Boolean(gWeek) && room.gratitude?.pushSentWeekKey !== gWeek;
+    if (!needDaily && !needGratitude) {
       result.skippedRooms.already += 1;
       continue;
     }
@@ -152,31 +205,38 @@ export async function runDailyQuestionPushJob(opts: {
       result.skippedRooms.inactive += 1;
       continue;
     }
-    const recipients = listPushRecipients(room);
+    const recipients = listPushRecipients(room).filter((r) => (needDaily && r.question) || (needGratitude && r.gratitude));
     if (recipients.length === 0) {
       result.skippedRooms.noRecipients += 1;
       continue;
     }
 
-    // 하루 1회 발송 선점 (동시에 여러 스케줄러가 호출돼도 한 번만)
-    const claimed = await db.runTransaction(async (tx) => {
+    // 발송 선점 (동시에 여러 스케줄러가 호출돼도 각 알림은 한 번만)
+    const claim = await db.runTransaction(async (tx) => {
       const fresh = await tx.get(roomDoc.ref);
       const data = (fresh.data() ?? {}) as RoomLike;
-      if (data.dailyQuestion?.pushSentDateKey === dateKey) return false;
-      tx.update(roomDoc.ref, {
-        'dailyQuestion.pushSentDateKey': dateKey,
-        'dailyQuestion.pushSentAt': new Date(nowMs).toISOString(),
-      });
-      return true;
+      const d = needDaily && data.dailyQuestion?.pushSentDateKey !== dateKey;
+      const g = needGratitude && data.gratitude?.pushSentWeekKey !== gWeek;
+      const patch: Record<string, string> = {};
+      const at = new Date(nowMs).toISOString();
+      if (d) Object.assign(patch, { 'dailyQuestion.pushSentDateKey': dateKey, 'dailyQuestion.pushSentAt': at });
+      if (g) Object.assign(patch, { 'gratitude.pushSentWeekKey': gWeek as string, 'gratitude.pushSentAt': at });
+      if (d || g) tx.update(roomDoc.ref, patch);
+      return { daily: d, gratitude: g };
     });
-    if (!claimed) {
+    if (!claim.daily && !claim.gratitude) {
       result.skippedRooms.already += 1;
       continue;
     }
-    result.claimed += 1;
+    if (claim.daily) result.claimed += 1;
+    if (claim.gratitude) result.gratitudeClaimed += 1;
 
     for (const r of recipients) {
-      const outcome = await send(r.subscription, buildDailyQuestionPush(dateKey, r.lang));
+      const wantD = claim.daily && r.question;
+      const wantG = claim.gratitude && r.gratitude;
+      if (!wantD && !wantG) continue;
+      const message = wantD && wantG ? buildSundayPush(dateKey, r.lang) : wantD ? buildDailyQuestionPush(dateKey, r.lang) : buildGratitudePush(gWeek as string, r.lang);
+      const outcome = await send(r.subscription, message);
       if (outcome === 'sent') result.sent += 1;
       else if (outcome === 'expired') result.expired += 1;
       else result.failed += 1;
