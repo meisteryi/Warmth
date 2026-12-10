@@ -1,0 +1,30 @@
+{
+ "design": "A",
+ "tol_m": 0.004,
+ "final": {
+  "frame_lower|engine_left": 2,
+  "frame_lower|engine_right": 2,
+  "frame_upper|canopy": 28,
+  "fuel_lines|skin_rear": 8,
+  "skin_lower|landing_gear": 56,
+  "skin_left|lights": 3,
+  "skin_left|emblem": 2,
+  "skin_right|lights": 2,
+  "skin_right|emblem": 9,
+  "skin_rear|solar": 8,
+  "nose|antenna": 7
+ },
+ "path": {
+  "fuel_lines": {
+   "frame_lower": 10
+  },
+  "skin_lower": {
+   "engine_left": 10,
+   "engine_right": 8
+  },
+  "lights": {
+   "skin_left": 4,
+   "skin_right": 2
+  }
+ }
+}

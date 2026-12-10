@@ -1,0 +1,20 @@
+{
+ "design": "C",
+ "tol_m": 0.004,
+ "final": {
+  "frame_lower|engine_left": 38,
+  "frame_lower|engine_right": 41,
+  "frame_core|frame_upper": 4,
+  "skin_left|wing_left": 12,
+  "skin_left|lights": 1,
+  "skin_right|wing_right": 12,
+  "skin_right|lights": 2,
+  "nose|antenna": 10
+ },
+ "path": {
+  "lights": {
+   "skin_right": 1,
+   "rcs": 8
+  }
+ }
+}
