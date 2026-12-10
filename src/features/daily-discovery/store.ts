@@ -222,6 +222,15 @@ export function createDailyQuestionStore({ db, roomCode, encrypt, decrypt, now =
     );
   }
 
+  /** 모든 날짜 문서 (답변 본문 없음 — 책장 · 목록용으로 가볍다) */
+  function subscribeDays(cb: (days: DailyQuestionDoc[]) => void, onError?: (e: Error) => void): Unsubscribe {
+    return onSnapshot(
+      daysCol,
+      (snap) => cb(snap.docs.map((s) => asDay(s.data())).filter((d): d is DailyQuestionDoc => Boolean(d))),
+      (e) => onError?.(e)
+    );
+  }
+
   async function getDay(dateKey: string): Promise<DailyQuestionDoc | null> {
     return asDay((await getDoc(dayRef(dateKey))).data());
   }
@@ -406,6 +415,7 @@ export function createDailyQuestionStore({ db, roomCode, encrypt, decrypt, now =
   return {
     ensureTodayQuestion,
     subscribeDay,
+    subscribeDays,
     getDay,
     markOpened,
     loadAnswer,

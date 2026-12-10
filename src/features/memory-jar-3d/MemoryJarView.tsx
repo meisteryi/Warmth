@@ -177,6 +177,12 @@ interface MemoryJarViewProps {
   partnerName: string;
   onGoHome?: () => void;
   onSelectDiary: (diary: DiaryData) => void;
+  /** 처음 보여 줄 내용물 (책장에서 돌아올 때). 없으면 설정의 기본값 */
+  initialItemStyle?: JarItemStyle;
+  /** 왁스 · 구슬을 바꿀 때 알림 (마지막 감상 방식 기억용) */
+  onItemStyleChange?: (style: JarItemStyle) => void;
+  /** 주면 우측 상단 전환 버튼에 '책장'이 세 번째로 붙는다 */
+  bookshelfOption?: { label: string; onSelect: () => void };
 }
 
 /**
@@ -227,6 +233,9 @@ export default function MemoryJarView({
   currentUserName,
   partnerName,
   onSelectDiary,
+  initialItemStyle,
+  onItemStyleChange,
+  bookshelfOption,
 }: MemoryJarViewProps) {
   const jarCanvasRef = useRef<MemoryJarCanvasHandle>(null);
 
@@ -622,13 +631,14 @@ export default function MemoryJarView({
   }, [currentJar, currentUserName, partnerName]);
 
   // 병 내용물 스타일 (설정 탭 기본값으로 초기화, 우측 상단 슬라이딩 버튼으로 언제든 전환)
-  const [itemStyle, setItemStyle] = useState<JarItemStyle>(() => getDefaultJarItemStyle());
-  const [pillStyle, setPillStyle] = useState<JarItemStyle>(() => getDefaultJarItemStyle());
+  const [itemStyle, setItemStyle] = useState<JarItemStyle>(() => initialItemStyle ?? getDefaultJarItemStyle());
+  const [pillStyle, setPillStyle] = useState<JarItemStyle>(() => initialItemStyle ?? getDefaultJarItemStyle());
 
   const handleToggleItemStyle = useCallback(
     (nextStyle: JarItemStyle) => {
       if (nextStyle === pillStyle) return;
       setPillStyle(nextStyle);
+      onItemStyleChange?.(nextStyle);
       hapticFeedback.light();
 
       const direction = nextStyle === 'marble' ? 'next' : 'prev';
@@ -644,7 +654,7 @@ export default function MemoryJarView({
         soundEngine.playTileSlideSound();
       }
     },
-    [pillStyle]
+    [pillStyle, onItemStyleChange]
   );
 
   // 메모이제이션된 3D 렌더 옵션 (최신 달: 마개 열림 / 과거 달: 마개 닫힘)
@@ -683,11 +693,11 @@ export default function MemoryJarView({
         <div
           role="group"
           aria-label="유리병 내용물 전환"
-          className="relative grid grid-cols-2 w-[124px] p-1 rounded-full bg-white/90 border border-stone-200/90 shadow-sm backdrop-blur-md"
+          className={`relative grid ${bookshelfOption ? 'grid-cols-3 w-[168px]' : 'grid-cols-2 w-[124px]'} p-1 rounded-full bg-white/90 border border-stone-200/90 shadow-sm backdrop-blur-md`}
         >
           <span
             aria-hidden="true"
-            className={`absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-full bg-[#6B1724] shadow-sm transition-transform duration-200 ease-out ${
+            className={`absolute top-1 bottom-1 left-1 ${bookshelfOption ? 'w-[calc(33.333%-2.7px)]' : 'w-[calc(50%-4px)]'} rounded-full bg-[#6B1724] shadow-sm transition-transform duration-200 ease-out ${
               pillStyle === 'marble' ? 'translate-x-full' : 'translate-x-0'
             }`}
           />
@@ -709,6 +719,20 @@ export default function MemoryJarView({
           >
             구슬
           </button>
+          {bookshelfOption && (
+            <button
+              type="button"
+              data-testid="collection-mode-bookshelf"
+              onClick={() => {
+                hapticFeedback.light();
+                soundEngine.playTileSlideSound();
+                bookshelfOption.onSelect();
+              }}
+              className="relative z-10 py-1.5 text-[11px] font-serif-warm font-bold text-center rounded-full transition-colors cursor-pointer text-stone-600 hover:text-stone-900"
+            >
+              {bookshelfOption.label}
+            </button>
+          )}
         </div>
       </div>
 

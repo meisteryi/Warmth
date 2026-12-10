@@ -22,7 +22,19 @@ import {
   DAILY_QUESTION_ENABLED,
 } from '@/features/daily-discovery/live/DailyQuestionLive';
 import { getLiveCopy } from '@/features/daily-discovery/copy';
+import { GratitudeHome, GratitudeLibrary, GratitudeSettings, WEEKLY_GRATITUDE_ENABLED } from '@/features/weekly-gratitude/live/GratitudeLive';
 import dynamic from 'next/dynamic';
+
+// 추억 감상 [왁스 | 구슬 | 책장] — 책장은 NEXT_PUBLIC_MEMORY_BOOKSHELF_ENABLED=false 면 기존 화면과 같다
+const MemoryCollectionLive = dynamic(() => import('@/features/memory-bookshelf/live/MemoryCollectionLive'), {
+  ssr: false,
+  loading: () => (
+    <div className="w-full h-[calc(100vh-4.5rem)] flex flex-col items-center justify-center gap-3 bg-[#FBF9F5] text-stone-500">
+      <div className="w-8 h-8 border-2 border-[#6B1724] border-t-transparent rounded-full animate-spin" />
+      <span className="text-xs font-serif-warm font-medium">3D 온기 유리병 불러오는 중...</span>
+    </div>
+  ),
+});
 
 const MemoryJarView = dynamic(
   () => import('@/features/memory-jar-3d').then((mod) => mod.MemoryJarView),
@@ -234,7 +246,7 @@ export default function HomePage() {
   const [archiveInitialTab, setArchiveInitialTab] = useState<'LIST' | 'REPORT' | 'BOOKLET' | undefined>(undefined);
   const [archiveInitialMonth, setArchiveInitialMonth] = useState<string | undefined>(undefined);
   // 서재 구분 탭(교환일기 | 오늘의 질문)과 문답집에서 바로 펼칠 날짜
-  const [archiveInitialSection, setArchiveInitialSection] = useState<'DIARY' | 'QUESTION' | undefined>(undefined);
+  const [archiveInitialSection, setArchiveInitialSection] = useState<'DIARY' | 'QUESTION' | 'GRATITUDE' | undefined>(undefined);
   const [archiveQuestionFocus, setArchiveQuestionFocus] = useState<string | null>(null);
   const [isLeaveConfirmOpen, setIsLeaveConfirmOpen] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
@@ -1604,12 +1616,15 @@ export default function HomePage() {
               onOpenArchive={() => handleOpenArchive()}
               onOpenMonthlyRecap={(monthKey) => handleOpenArchive('REPORT', monthKey)}
               dailyDiscoverySlot={activeRoomCode ? (
-                <DailyQuestionHomeCard
-                  roomCode={activeRoomCode}
-                  roomData={roomData}
-                  userName={userName}
-                  onToast={showToast}
-                />
+                <>
+                  <DailyQuestionHomeCard
+                    roomCode={activeRoomCode}
+                    roomData={roomData}
+                    userName={userName}
+                    onToast={showToast}
+                  />
+                  <GratitudeHome roomCode={activeRoomCode} roomData={roomData} userName={userName} onToast={showToast} />
+                </>
               ) : null}
               onSendKnock={handleSendKnock}
               onOpenSealedLetter={() => {
@@ -1724,31 +1739,42 @@ export default function HomePage() {
 
           {/* 7. VIEW_MEMORY_JAR: 3D 온기 유리병 & 실링 왁스 뷰 */}
           {uiState === 'VIEW_MEMORY_JAR' && (
-            <MemoryJarView
-              key="view-memory-jar"
+            <MemoryCollectionLive
+              key="view-memory-collection"
               roomCode={activeRoomCode}
-              currentUserName={userName}
+              roomData={roomData}
+              userName={userName}
               partnerName={partnerName}
-              onGoHome={handleGoHome}
-              onSelectDiary={(selectedDiary) => {
-                const myUid = getOrCreateUserId();
-                const isMine = isDiaryWrittenByMe(selectedDiary, userName, myUid, partnerName);
-                if (!isMine && !selectedDiary.isWaxBroken) {
-                  setSelectedArchiveDiary(null);
-                  if (!diary || diary.diaryId !== selectedDiary.diaryId) {
-                    currentDiaryRef.current = selectedDiary;
-                    setDiary(selectedDiary);
-                  }
-                  setUiState(selectedDiary.mission?.isPassed ? 'VIEW_WAX_READY' : 'VIEW_SEALED_LETTER');
-                  forceScrollToTop(mainRef.current);
-                  showToast('🔒 아직 개봉하지 않은 편지입니다. 관문을 풀고 실링 왁스를 녹여주세요!');
-                  return;
-                }
-                setSelectedArchiveDiary(selectedDiary);
-                setUiState('VIEW_OPENED_DIARY');
-                forceScrollToTop(mainRef.current);
-                showToast(`📖 ${selectedDiary.authorName} 님의 '${selectedDiary.title}' 일기를 펼쳤습니다.`);
-              }}
+              onToast={showToast}
+              renderJar={(jarSlot) => (
+                <MemoryJarView
+                  key="view-memory-jar"
+                  {...jarSlot}
+                  roomCode={activeRoomCode}
+                  currentUserName={userName}
+                  partnerName={partnerName}
+                  onGoHome={handleGoHome}
+                  onSelectDiary={(selectedDiary) => {
+                    const myUid = getOrCreateUserId();
+                    const isMine = isDiaryWrittenByMe(selectedDiary, userName, myUid, partnerName);
+                    if (!isMine && !selectedDiary.isWaxBroken) {
+                      setSelectedArchiveDiary(null);
+                      if (!diary || diary.diaryId !== selectedDiary.diaryId) {
+                        currentDiaryRef.current = selectedDiary;
+                        setDiary(selectedDiary);
+                      }
+                      setUiState(selectedDiary.mission?.isPassed ? 'VIEW_WAX_READY' : 'VIEW_SEALED_LETTER');
+                      forceScrollToTop(mainRef.current);
+                      showToast('🔒 아직 개봉하지 않은 편지입니다. 관문을 풀고 실링 왁스를 녹여주세요!');
+                      return;
+                    }
+                    setSelectedArchiveDiary(selectedDiary);
+                    setUiState('VIEW_OPENED_DIARY');
+                    forceScrollToTop(mainRef.current);
+                    showToast(`📖 ${selectedDiary.authorName} 님의 '${selectedDiary.title}' 일기를 펼쳤습니다.`);
+                  }}
+                />
+              )}
             />
           )}
 
@@ -1783,6 +1809,9 @@ export default function HomePage() {
                   }}
                 />
               ) : undefined}
+              renderGratitudeArchive={activeRoomCode && WEEKLY_GRATITUDE_ENABLED ? () => (
+                <GratitudeLibrary roomCode={activeRoomCode} roomData={roomData} userName={userName} onToast={showToast} />
+              ) : undefined}
               onSelectDiary={(selectedDiary) => {
                 setSelectedArchiveDiary(selectedDiary);
                 setUiState('VIEW_OPENED_DIARY');
@@ -1808,12 +1837,15 @@ export default function HomePage() {
               roomCode={activeRoomCode}
               userName={userName}
               extraSection={activeRoomCode ? (
-                <DailyQuestionSettings
-                  roomCode={activeRoomCode}
-                  roomData={roomData}
-                  userName={userName}
-                  onToast={showToast}
-                />
+                <>
+                  <DailyQuestionSettings
+                    roomCode={activeRoomCode}
+                    roomData={roomData}
+                    userName={userName}
+                    onToast={showToast}
+                  />
+                  <GratitudeSettings roomCode={activeRoomCode} roomData={roomData} userName={userName} onToast={showToast} />
+                </>
               ) : null}
             />
           )}

@@ -19,6 +19,7 @@ export default function LibrarySectionTabs<S extends LibrarySectionExtended = Li
   onChange,
   questionCount,
   gratitudeLabel,
+  hideQuestion,
 }: {
   value: S;
   onChange: (next: S) => void;
@@ -26,16 +27,22 @@ export default function LibrarySectionTabs<S extends LibrarySectionExtended = Li
   questionCount?: number;
   /** 주어지면 세 번째 '감사일기' 탭을 표시 (프리뷰) */
   gratitudeLabel?: string;
+  /** 오늘의 질문 기능이 꺼져 있을 때 */
+  hideQuestion?: boolean;
 }) {
   const { language } = useLanguage();
   const copy = getArchiveCopy(language === 'en' ? 'en' : 'ko');
   const tabs: { id: LibrarySectionExtended; label: string; icon: React.ReactNode }[] = [
     { id: 'DIARY', label: copy.tabDiary, icon: <BookOpen className="w-4 h-4" /> },
-    {
-      id: 'QUESTION',
-      label: questionCount != null ? `${copy.tabQuestion} ${questionCount}` : copy.tabQuestion,
-      icon: <MailOpen className="w-4 h-4" />,
-    },
+    ...(hideQuestion
+      ? []
+      : [
+          {
+            id: 'QUESTION' as const,
+            label: questionCount != null ? `${copy.tabQuestion} ${questionCount}` : copy.tabQuestion,
+            icon: <MailOpen className="w-4 h-4" />,
+          },
+        ]),
     ...(gratitudeLabel ? [{ id: 'GRATITUDE' as const, label: gratitudeLabel, icon: <Clover className="w-4 h-4" /> }] : []),
   ];
   return (
