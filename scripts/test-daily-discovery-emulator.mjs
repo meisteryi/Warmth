@@ -325,6 +325,89 @@ async function main() {
   const msg = Job.buildDailyQuestionPush(D, 'ko');
   check('12-6 알림 문구에 질문 내용 없음', !msg.body.includes(dayD.questionSnapshot.prompt) && msg.tag === `daily-question-${D}`);
 
+  // ── 14. 회귀: 12/10 운영 사례 (04시 전에 쓴 편지 · 두 사람 답변 후 개봉) ──
+  // 실제 타임라인: 편지 12/10 00:42 작성(04시 기준 12/9 연결) → 질문 12/10 18:20 확정 → 답변 18:22 · 18:50 → 편지 개봉 12/11 00:43
+  const E = '2026-12-10';
+  const E1 = '2026-12-09';
+  async function seedIncident(code) {
+    await seedRoom(code);
+    await seedDiary(code, 'diary_night', { createdAt: new Date(kst(E, 0, 42)).toISOString(), discoveryDateKey: S.getDiaryDiscoveryKey(kst(E, 0, 42)), authorId: UA });
+    const sA = Store.createDailyQuestionStore({ db: dbA, roomCode: code, encrypt, decrypt, now });
+    const sB = Store.createDailyQuestionStore({ db: dbB, roomCode: code, encrypt, decrypt, now });
+    const rm = (await F.getDoc(F.doc(dbA, 'rooms', code))).data();
+    clock = kst(E, 18, 20);
+    await sA.ensureTodayQuestion(Store.resolveCoupleMembers(rm, UA, '하린'));
+    clock = kst(E, 18, 22);
+    await sA.submitAnswer(E, UA, { text: '하린의 답', photos: [], link: null });
+    clock = kst(E, 18, 50);
+    await sB.submitAnswer(E, UB, { text: '지우의 답', photos: [], link: null });
+    return { sA, sB };
+  }
+  check('14-0 00:42 작성 편지는 전날(12/9)에 연결', S.getDiaryDiscoveryKey(kst(E, 0, 42)) === E1);
+
+  // 14-1 수정된 개봉 공개: 다음 날 08시 전(진행 중인 날)이라도 두 사람이 모두 답했으면 함께 공개
+  const INC = '567890';
+  const inc = await seedIncident(INC);
+  const openIso = new Date(kst('2026-12-11', 0, 43)).toISOString();
+  await adminDb.doc(`rooms/${INC}/diaries/diary_night`).update({ isWaxBroken: true, openedAt: openIso });
+  clock = kst('2026-12-11', 0, 43);
+  const incOpen = await inc.sB.revealForDiaryOpen({ diaryId: 'diary_night', discoveryDateKey: E1 }, openIso);
+  const incDay = await inc.sA.getDay(E);
+  check('14-1 두 사람 답변 후 편지 개봉 → 12/10 질문 공개', Boolean(incDay.revealedAt) && incDay.revealedByDiaryId === 'diary_night' && incDay.revealedVia === 'CARRY_OVER', JSON.stringify(incOpen));
+  const incRm = (await F.getDoc(F.doc(dbA, 'rooms', INC))).data();
+  const incRecA = await inc.sA.hydrateDay(incDay, Store.resolveCoupleMembers(incRm, UA, '하린'));
+  check('14-2 공개 후 상대 답변 본문 표시', incRecA.answers[UB]?.text === '지우의 답');
+
+  // 14-3 복구: 이미 개봉됐는데 봉인된 상태(운영 현재 상태)에서 앱을 열면 공개
+  const REC = '567891';
+  const rec = await seedIncident(REC);
+  await adminDb.doc(`rooms/${REC}/diaries/diary_night`).update({ isWaxBroken: true, openedAt: openIso });
+  clock = kst('2026-12-11', 1, 20);
+  check('14-3a 복구 전: 봉인 상태 재현', (await rec.sA.getDay(E)).revealedAt === null);
+  const [ra, rb] = await Promise.all([rec.sA.recoverReveals(), rec.sB.recoverReveals()]);
+  const recDay = await rec.sA.getDay(E);
+  check('14-3 복구: 두 기기가 동시에 실행해도 한 번만 공개', ra.length + rb.length === 1 && recDay.revealedVia === 'RECOVERED' && recDay.revealedByDiaryId === 'diary_night', JSON.stringify({ ra, rb }));
+  const recAgain = await rec.sA.recoverReveals();
+  check('14-4 복구 재실행: 변화 없음 (멱등)', recAgain.length === 0 && (await rec.sA.getDay(E)).revealedAt === recDay.revealedAt);
+  check('14-5 복구 후 답변 · 문항 보존', recDay.answerStatus[UA] === 'SEALED' && recDay.answerStatus[UB] === 'SEALED' && Boolean(recDay.questionId));
+
+  // 14-6 안전: 한 사람만 답한 날은 진행 중이면 공개하지 않음 (아직 답할 수 있어야 함)
+  const ONE = '567892';
+  await seedRoom(ONE);
+  await seedDiary(ONE, 'diary_night', { createdAt: new Date(kst(E, 0, 42)).toISOString(), discoveryDateKey: E1, authorId: UA });
+  const oA = Store.createDailyQuestionStore({ db: dbA, roomCode: ONE, encrypt, decrypt, now });
+  const oneRm = (await F.getDoc(F.doc(dbA, 'rooms', ONE))).data();
+  clock = kst(E, 18, 20);
+  await oA.ensureTodayQuestion(Store.resolveCoupleMembers(oneRm, UA, '하린'));
+  await oA.submitAnswer(E, UA, { text: '혼자 답', photos: [], link: null });
+  await adminDb.doc(`rooms/${ONE}/diaries/diary_night`).update({ isWaxBroken: true, openedAt: openIso });
+  clock = kst('2026-12-11', 0, 43);
+  const oneOpen = await oA.revealForDiaryOpen({ diaryId: 'diary_night', discoveryDateKey: E1 }, openIso);
+  const oneRec = await oA.recoverReveals();
+  check('14-6 한 사람만 답한 진행 중 질문: 개봉 · 복구 모두 공개 안 함', oneOpen.carryOver.length === 0 && oneRec.length === 0 && (await oA.getDay(E)).revealedAt === null);
+  const oB = Store.createDailyQuestionStore({ db: dbB, roomCode: ONE, encrypt, decrypt, now });
+  const oneLate = await oB.submitAnswer(E, UB, { text: '늦은 답', photos: [], link: null });
+  check('14-7 그래서 상대는 계속 답할 수 있음', oneLate.ok);
+
+  // 14-8 안전: 그날에 연결된 개봉 전 편지가 있으면 복구로 앞당겨 공개하지 않음 (그 편지를 열 때 공개)
+  const PEN = '567893';
+  const pen = await seedIncident(PEN);
+  await adminDb.doc(`rooms/${PEN}/diaries/diary_night`).update({ isWaxBroken: true, openedAt: openIso });
+  await seedDiary(PEN, 'diary_e', { createdAt: new Date(kst(E, 21)).toISOString(), discoveryDateKey: E, authorId: UB });
+  clock = kst('2026-12-11', 1);
+  check('14-8 연결된 미개봉 편지가 있으면 복구 보류', (await pen.sA.recoverReveals()).length === 0 && (await pen.sA.getDay(E)).revealedAt === null);
+  await adminDb.doc(`rooms/${PEN}/diaries/diary_e`).update({ isWaxBroken: true, openedAt: new Date(kst('2026-12-11', 9)).toISOString() });
+  clock = kst('2026-12-11', 9);
+  const penOpen = await pen.sA.revealForDiaryOpen({ diaryId: 'diary_e', discoveryDateKey: E }, new Date(kst('2026-12-11', 9)).toISOString());
+  check('14-9 그 편지를 열면 연결 공개 (DIARY)', penOpen.linked === E && (await pen.sA.getDay(E)).revealedVia === 'DIARY');
+
+  // 14-10 안전: 질문 도착(08:00) 전에 개봉된 편지만 있으면 복구 근거가 되지 않음 (운영 정책 1)
+  const PRE = '567894';
+  const pre = await seedIncident(PRE);
+  await adminDb.doc(`rooms/${PRE}/diaries/diary_night`).update({ isWaxBroken: true, openedAt: new Date(kst(E, 7, 55)).toISOString() });
+  clock = kst(E, 19);
+  check('14-10 08:00 전에 개봉된 편지는 복구 근거 아님', (await pre.sA.recoverReveals()).length === 0);
+
   // ── 13. 데이터 보존 ──
   const allDays = (await adminDb.collection(`rooms/${ROOM}/dailyQuestions`).get()).docs.map((s) => s.id).sort();
   check('13-1 모든 날짜 기록 보존 (D-2, D-1, D)', JSON.stringify(allDays) === JSON.stringify([D2, D1, D]));
