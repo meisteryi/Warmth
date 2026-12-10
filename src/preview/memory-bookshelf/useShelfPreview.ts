@@ -9,13 +9,16 @@ import { getDiscoveryQuestion, getQuestionText } from '@/features/daily-discover
 import {
   getShelfCopy,
   getKstMonthKey,
+  type BookModel,
   shelfRecordsFromDiaries,
   shelfRecordsFromQuestionDays,
   shelfRecordsFromGratitudeWeeks,
   type ShelfRecord,
   type BookKind,
 } from '@/features/memory-bookshelf';
-import { generateScenario, toShelfRecords, makeExtraRecord, anchorDayOf, type PreviewShelfRecord, type ScenarioId } from './scenarios';
+import { generateScenario, toShelfRecords, makeExtraRecord, makeLateRecord, anchorDayOf, type PreviewShelfRecord, type ScenarioId } from './scenarios';
+import { previewReaderRecords, previewPagesOf } from './readingContent';
+import { buildBookContent, readerRecordFromDiary, readerRecordFromQuestion, readerRecordFromGratitudeWeek, type BookContent, type ReaderRecord, type ReaderPeople } from '@/features/memory-bookshelf/reader';
 import { COUPLES, loadShelfState, saveShelfState, clearShelfState, defaultShelfState, seenKey, anchorKey, markAllCompletedSeen, type ShelfPreviewState } from './shelfStore';
 
 export interface JarDiary {
@@ -35,6 +38,29 @@ export interface LiveSources {
   myId: string;
   myName: string;
   partnerName: string;
+  partnerId?: string;
+}
+
+function peopleOf(viewer: 'A' | 'B'): ReaderPeople {
+  return viewer === 'A'
+    ? { me: { id: 'preview_member_a', name: '지우' }, partner: { id: 'preview_member_b', name: '하린' } }
+    : { me: { id: 'preview_member_b', name: '하린' }, partner: { id: 'preview_member_a', name: '지우' } };
+}
+
+/** 현재 프리뷰 데이터: 상대 ID 는 기록에서 찾는다 */
+function liveP(live: LiveSources): ReaderPeople {
+  let pid = live.partnerId ?? '';
+  if (!pid) {
+    for (const d of Object.values(live.days)) {
+      const k = Object.keys(d.answers ?? {}).find((id) => id !== live.myId);
+      if (k) {
+        pid = k;
+        break;
+      }
+    }
+  }
+  if (!pid) pid = live.diaries.find((d) => d.authorId !== live.myId)?.authorId ?? 'partner';
+  return { me: { id: live.myId, name: live.myName }, partner: { id: pid, name: live.partnerName } };
 }
 
 export function useShelfPreview(nowMs: number, viewer: 'A' | 'B', live: LiveSources) {
@@ -64,6 +90,29 @@ export function useShelfPreview(nowMs: number, viewer: 'A' | 'B', live: LiveSour
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state?.scenario, anchor?.month, anchor?.day, coupleId]);
 
+  const removed = useMemo(() => new Set(state?.removed ?? []), [state?.removed]);
+  const rawList: PreviewShelfRecord[] = useMemo(() => (state ? [...scenarioRecords, ...state.extra].filter((r) => !removed.has(r.id)) : []), [state, scenarioRecords, removed]);
+
+  /** 책 본문용 기록 (운영 변환기 통과 · 봉인 반영) */
+  const readerRecords: ReaderRecord[] = useMemo(() => {
+    if (!state) return [];
+    if (state.scenario === 'live') {
+      const people = liveP(live);
+      const qText = (d: DiscoveryDayRecord) => {
+        if (d.questionSnapshot) return lang === 'en' ? d.questionSnapshot.promptEn : d.questionSnapshot.prompt;
+        const q = getDiscoveryQuestion(d.questionId);
+        return q ? getQuestionText(q, lang) : '';
+      };
+      return [
+        ...live.diaries.map((d) => readerRecordFromDiary(d, people, lang)),
+        ...Object.values(live.days).map((d) => readerRecordFromQuestion(d, people, qText(d), lang)),
+        ...live.weeks.map((w) => readerRecordFromGratitudeWeek(w, people, formatWeekTitle(w.weekKey, lang), lang)),
+        ...previewReaderRecords(state.extra.filter((r) => !removed.has(r.id)), viewer, true, lang),
+      ];
+    }
+    return previewReaderRecords(rawList, viewer, state.revealAll, lang);
+  }, [state, rawList, viewer, live, lang, removed]);
+
   const records: ShelfRecord[] = useMemo(() => {
     if (!state) return [];
     const sealedLabel = (k: BookKind) => copy.sealedLabel(k);
@@ -78,11 +127,19 @@ export function useShelfPreview(nowMs: number, viewer: 'A' | 'B', live: LiveSour
         ...shelfRecordsFromDiaries(live.diaries, isMine, sealedLabel),
         ...shelfRecordsFromQuestionDays(live.days, live.myId, qText, sealedLabel),
         ...shelfRecordsFromGratitudeWeeks(live.weeks, live.myId, (wk) => `${formatWeekTitle(wk, lang)}`, sealedLabel),
-        ...toShelfRecords(state.extra, viewer, true, sealedLabel),
+        ...toShelfRecords(state.extra.filter((r) => !removed.has(r.id)), viewer, true, sealedLabel),
       ];
     }
-    return toShelfRecords([...scenarioRecords, ...state.extra], viewer, state.revealAll, sealedLabel);
-  }, [state, scenarioRecords, viewer, live, copy, lang]);
+    // 책 두께 = 실제 본문 분량에서 추정한 쪽수 (봉인 기록은 최소)
+    const withPages = rawList.map((r, i) => ({ ...r, pages: readerRecords[i] ? previewPagesOf(readerRecords[i]) : r.pages }));
+    return toShelfRecords(withPages, viewer, state.revealAll, sealedLabel);
+  }, [state, rawList, readerRecords, viewer, live, copy, lang, removed]);
+
+  /** 책 한 권의 본문 — 열 때마다 기존 기록에서 다시 만든다 (따로 저장하지 않음) */
+  const getBookContent = useCallback(
+    (book: BookModel): BookContent => buildBookContent(book, readerRecords, state?.scenario === 'live' ? liveP(live) : peopleOf(viewer), lang),
+    [readerRecords, state?.scenario, live, viewer, lang]
+  );
 
   /** 추억병(구슬·왁스)은 기존처럼 교환일기만 */
   const jarDiaries: JarDiary[] = useMemo(() => {
@@ -102,13 +159,13 @@ export function useShelfPreview(nowMs: number, viewer: 'A' | 'B', live: LiveSour
       });
     }
     const vis = new Map(records.map((r) => [r.id, r]));
-    return [...scenarioRecords, ...state.extra]
+    return rawList
       .filter((r) => r.kind === 'DIARY')
       .map((r) => {
         const v = vis.get(r.id)!;
         return { id: r.id, monthKey: r.monthKey, title: v.label, date: r.dateKey.replace(/-/g, '.'), color: r.waxColor ?? '#6B1724', author: r.author === 'A' ? '지우' : '하린', sealed: v.sealed };
       });
-  }, [state, scenarioRecords, records, live]);
+  }, [state, rawList, records, live]);
 
   const seen = state ? (state.seen[seenKey(state)] ?? []) : [];
 
@@ -142,6 +199,23 @@ export function useShelfPreview(nowMs: number, viewer: 'A' | 'B', live: LiveSour
     [update, nowMs]
   );
 
+  const addLateRecord = useCallback(() => update((s) => ({ ...s, extra: [...s.extra, makeLateRecord(nowMs, s.extra.length + 1)] })), [update, nowMs]);
+
+  /** 이번 달 해당 종류의 가장 최근 기록을 지운다 (삭제가 책·차례에 반영되는지 확인용) */
+  const removeLatest = useCallback(
+    (kind: BookKind) =>
+      update((s) => {
+        const mk = getKstMonthKey(nowMs);
+        const pool = rawList.filter((r) => r.kind === kind && r.monthKey === mk).sort((a, b) => (a.dateKey === b.dateKey ? a.id.localeCompare(b.id) : a.dateKey.localeCompare(b.dateKey)));
+        const last = pool[pool.length - 1];
+        if (!last) return s;
+        return { ...s, removed: [...(s.removed ?? []), last.id], extra: s.extra.filter((r) => r.id !== last.id) };
+      }),
+    [update, nowMs, rawList]
+  );
+
+  const setReadPos = useCallback((bookId: string, q: number) => update((s) => ({ ...s, readPos: { ...(s.readPos ?? {}), [bookId]: q } })), [update]);
+
   const markSeen = useCallback(
     (ids: string[]) =>
       update((s) => {
@@ -165,7 +239,7 @@ export function useShelfPreview(nowMs: number, viewer: 'A' | 'B', live: LiveSour
     chooseScenario(state.scenario);
   }, [state, chooseScenario]);
 
-  return { state, update, records, jarDiaries, seen, coupleId, lang, copy, chooseScenario, chooseCouple, addRecord, markSeen, reset };
+  return { state, update, records, readerRecords, getBookContent, jarDiaries, seen, coupleId, lang, copy, chooseScenario, chooseCouple, addRecord, addLateRecord, removeLatest, setReadPos, markSeen, reset };
 }
 
 export type ShelfPreview = ReturnType<typeof useShelfPreview>;

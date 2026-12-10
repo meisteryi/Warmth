@@ -9,7 +9,7 @@ import { getKstDateKey } from '@/features/daily-discovery/schedule';
 import { formatWeekTitle, getWeekKeyForDate, getWeekSundayKey } from '@/features/weekly-gratitude/schedule';
 import { WAX_COLORS } from '@/types/diary';
 
-export type ScenarioId = 'live' | 'empty' | 'first' | 'current3' | 'm3' | 'm6' | 'm12' | 'gaps' | 'y3' | 'y5' | 'special';
+export type ScenarioId = 'reading' | 'live' | 'empty' | 'first' | 'current3' | 'm3' | 'm6' | 'm12' | 'gaps' | 'y3' | 'y5' | 'special';
 
 export const SCENARIOS: { id: ScenarioId; label: string; books?: number }[] = [
   { id: 'empty', label: '0권', books: 0 },
@@ -22,6 +22,7 @@ export const SCENARIOS: { id: ScenarioId; label: string; books?: number }[] = [
   { id: 'gaps', label: '6개월 · 빈 종류' },
   { id: 'y3', label: '3년 (빈 달 포함)' },
   { id: 'special', label: '특수 상태' },
+  { id: 'reading', label: '📖 읽기 샘플' },
   { id: 'live', label: '현재 프리뷰 데이터' },
 ];
 
@@ -102,6 +103,7 @@ function plansFor(id: ScenarioId): MonthPlan[] {
 
 /** anchorMonth 와 오늘 날짜(이번 달이면 그날까지만 기록)를 기준으로 생성 */
 export function generateScenario(id: ScenarioId, anchor: MonthKey, anchorDay: number, coupleSeed: string): PreviewShelfRecord[] {
+  if (id === 'reading') return readingScenario(anchor, anchorDay, coupleSeed);
   const out: PreviewShelfRecord[] = [];
   for (const plan of plansFor(id)) {
     const mk = addMonths(anchor, plan.offset);
@@ -175,6 +177,66 @@ export function generateScenario(id: ScenarioId, anchor: MonthKey, anchorDay: nu
     }
   }
   return out;
+}
+
+/**
+ * 읽기 샘플: 지난달 책에 짧은 일기 · 여러 쪽 긴 일기 · 사진 많은 일기 · 한영 혼합 · 미개봉 편지,
+ * 답변 길이가 크게 다른 질문 · 링크 답변 · 건너뛴 답변, 감사일기 여러 주(마지막 주 봉인)를 모았다.
+ * 이번 달 책에도 짧은 일기 · 링크 답변 · 아직 공개 전인 기록이 있다.
+ */
+function readingScenario(anchor: MonthKey, anchorDay: number, coupleSeed: string): PreviewShelfRecord[] {
+  const out: PreviewShelfRecord[] = [];
+  const prev = addMonths(anchor, -1);
+  const last = daysInMonth(prev);
+  const day = (n: number) => Math.max(1, Math.min(anchorDay, n));
+  const D = (mk: MonthKey, d: number, tail: string, author: 'A' | 'B', title: string, opts: Partial<PreviewShelfRecord> = {}) =>
+    out.push({ id: `reading:${mk}:${tail}`, kind: 'DIARY', monthKey: mk, dateKey: dk(mk, d), author, secret: title, pendingReveal: false, pages: 2, hasPhoto: false, waxColor: WAX_COLORS[out.length % WAX_COLORS.length].hex, ...opts });
+  const Q = (mk: MonthKey, d: number, tail: string, q: string, opts: Partial<PreviewShelfRecord> = {}) =>
+    out.push({ id: `reading:${mk}:${tail}`, kind: 'QUESTION', monthKey: mk, dateKey: dk(mk, d), author: 'BOTH', secret: q, pendingReveal: false, pages: 2, ...opts });
+  // 지난달 (완성된 책)
+  D(prev, 2, 'Dshort', 'A', '짧은 안부');
+  D(prev, 5, 'Dnormal1', 'B', '퇴근길에 산 붕어빵', { hasPhoto: true });
+  D(prev, 9, 'Dlong', 'A', '조금 긴 편지 — 계절이 바뀌는 날', { hasPhoto: true, pages: 6 });
+  D(prev, 13, 'Dphotos', 'B', '주말 여행 사진첩', { hasPhoto: true, pages: 5 });
+  D(prev, 18, 'Dmixed', 'A', 'A softer kind of day', {});
+  D(prev, 22, 'Dnormal2', 'A', '도서관 창가 자리');
+  D(prev, 27, 'Dsealed', 'B', '아직 열지 않은 편지', { pendingReveal: true });
+  Q(prev, 3, 'Qgap', '요즘 가장 자주 떠오르는 장면은?', { pages: 4 });
+  Q(prev, 8, 'Qlink', '요즘 듣는 노래 한 곡은?');
+  Q(prev, 14, 'Qskip', '어릴 적 좋아했던 간식은?');
+  Q(prev, 20, 'Qnormal', '함께 가보고 싶은 여행지는?');
+  Q(prev, last, 'Qsealed', '서로 닮아가는 점이 있다면?', { pendingReveal: true });
+  // 지난달 감사 주차 (일요일이 지난달에 속한 주)
+  const weeks: string[] = [];
+  for (let d = 1; d <= last; d++) {
+    const wk = getWeekKeyForDate(dk(prev, d));
+    const sun = getWeekSundayKey(wk);
+    if (sun.slice(0, 7) === prev && !weeks.includes(wk)) weeks.push(wk);
+  }
+  weeks.forEach((wk, i) =>
+    out.push({ id: `reading:${prev}:G${wk}`, kind: 'GRATITUDE', monthKey: prev, dateKey: getWeekSundayKey(wk), author: 'BOTH', secret: `${formatWeekTitle(wk)} 감사 노트`, pendingReveal: i === weeks.length - 1, pages: 3 + (i % 3) })
+  );
+  // 이번 달 (만들어지는 중)
+  D(anchor, day(1), 'Dshort', 'B', '오늘의 한 줄');
+  D(anchor, day(4), 'Dnormal1', 'A', '첫눈 오던 저녁', { hasPhoto: true });
+  D(anchor, day(anchorDay), 'Dsealed', 'B', '아직 열지 않은 편지', { pendingReveal: true });
+  Q(anchor, day(2), 'Qlink', '요즘 듣는 노래 한 곡은?');
+  Q(anchor, day(anchorDay), 'Qsealed', '오늘 하루를 색으로 표현하면?', { pendingReveal: true });
+  for (let d = 1; d <= anchorDay; d++) {
+    const wk = getWeekKeyForDate(dk(anchor, d));
+    const sun = getWeekSundayKey(wk);
+    if (sun.slice(0, 7) === anchor && Number(sun.slice(8)) <= anchorDay && !out.some((r) => r.id === `reading:${anchor}:G${wk}`))
+      out.push({ id: `reading:${anchor}:G${wk}`, kind: 'GRATITUDE', monthKey: anchor, dateKey: sun, author: 'BOTH', secret: `${formatWeekTitle(wk)} 감사 노트`, pendingReveal: true, pages: 3 });
+  }
+  void coupleSeed;
+  return out;
+}
+
+/** 늦게 쓴 지난달 기록 (예: 말일에 쓴 편지를 다음 달에 보냄) — 원래 달의 책에 들어간다 */
+export function makeLateRecord(nowMs: number, n: number): PreviewShelfRecord {
+  const mk = addMonths(getKstDateKey(nowMs).slice(0, 7) as MonthKey, -1);
+  const d = daysInMonth(mk);
+  return { id: `late:${mk}:${n}`, kind: 'DIARY', monthKey: mk, dateKey: dk(mk, d), author: 'A', secret: '늦게 보낸 지난달 마지막 편지', pendingReveal: false, pages: 2, hasPhoto: true, waxColor: WAX_COLORS[n % WAX_COLORS.length].hex };
 }
 
 /** 봉인 경계: 공개 전 상대 기록은 원문 대신 일반 라벨 */

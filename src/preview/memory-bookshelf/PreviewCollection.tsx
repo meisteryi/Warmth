@@ -50,6 +50,7 @@ export default function PreviewCollection({
   const lang = shelf.lang;
   const apiRef = useRef<BookshelfApi | null>(null);
   const [stats, setStats] = useState<string>('');
+  const [reading, setReading] = useState(false);
 
   // ── 추억병: 교환일기만, 월별 ──
   const jarMonths = useMemo(() => [...new Set(shelf.jarDiaries.map((d) => d.monthKey))].sort().reverse(), [shelf.jarDiaries]);
@@ -86,7 +87,13 @@ export default function PreviewCollection({
     if (!st?.perfHud) return;
     const t = setInterval(() => {
       const s = apiRef.current?.stats();
-      if (s) setStats(`${s.fps}fps · ${s.frameMs}ms · calls ${s.calls} · tris ${(s.triangles / 1000).toFixed(0)}k · tex ${s.textureMB}MB · ${s.books}권 · dpr ${s.dpr}`);
+      if (s) {
+        const r = s.reading as null | { textures: number; mb: number; renders: number; spread: number; spreads: number };
+        setStats(
+          `${s.fps}fps · ${s.frameMs}ms · calls ${s.calls} · tris ${(s.triangles / 1000).toFixed(0)}k · tex ${s.textureMB}MB · ${s.books}권 · dpr ${s.dpr}` +
+            (r ? ` · 쪽텍스처 ${r.textures}장 ${r.mb}MB · 그린 횟수 ${r.renders} · 펼침 ${r.spread + 1}/${r.spreads}` : '')
+        );
+      }
     }, 500);
     return () => clearInterval(t);
   }, [st?.perfHud]);
@@ -98,7 +105,7 @@ export default function PreviewCollection({
       <div className="absolute inset-0 pointer-events-none paper-texture opacity-60" />
 
       {/* 감상 방식: 왁스 | 구슬 | 책장 (같은 기록, 다른 표현) */}
-      <div className="absolute top-3 right-3 z-30">
+      <div className={`absolute top-3 right-3 z-30 transition-opacity ${reading && mode === 'bookshelf' ? 'opacity-0 pointer-events-none' : ''}`} aria-hidden={reading && mode === 'bookshelf'}>
         <div role="group" aria-label={lang === 'ko' ? '추억 감상 방식' : 'Collection style'} className="relative grid grid-cols-3 w-[168px] p-1 rounded-full bg-white/90 border border-stone-200/90 shadow-sm backdrop-blur-md">
           <span
             aria-hidden="true"
@@ -131,8 +138,12 @@ export default function PreviewCollection({
             seen={shelf.seen}
             onMarkSeen={shelf.markSeen}
             onOpenArchive={onOpenArchive}
-            timeScale={timeScale}
+            timeScale={timeScale * (st.readSlow ? 5 : 1)}
             gallery={st.gallery}
+            getBookContent={shelf.getBookContent}
+            readingPosition={(id) => shelf.state?.readPos?.[id] ?? null}
+            onReadingPosition={shelf.setReadPos}
+            onReadingChange={setReading}
             replayCompletionToken={replayCompletionToken}
             replayOpenToken={replayOpenToken}
             onToast={onToast}

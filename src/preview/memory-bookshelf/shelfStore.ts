@@ -25,12 +25,18 @@ export interface ShelfPreviewState {
   gallery: boolean;
   perfHud: boolean;
   lang: 'ko' | 'en';
+  /** 프리뷰에서 지운 기록 (삭제 반영 확인용) */
+  removed: string[];
+  /** 책별 마지막으로 읽던 쪽 (면 번호) */
+  readPos: Record<string, number>;
+  /** 읽기 연출 느리게 (넘기기 확인용) */
+  readSlow: boolean;
 }
 
 const KEY = 'warmth_preview_memory_bookshelf_v1';
 
 export function defaultShelfState(): ShelfPreviewState {
-  return { v: 1, mode: 'bookshelf', scenario: 'm12', couple: 'A', revealAll: false, anchors: {}, extra: [], seen: {}, gallery: false, perfHud: false, lang: 'ko' };
+  return { v: 1, mode: 'bookshelf', scenario: 'm12', couple: 'A', revealAll: false, anchors: {}, extra: [], seen: {}, gallery: false, perfHud: false, lang: 'ko', removed: [], readPos: {}, readSlow: false };
 }
 
 export function loadShelfState(): ShelfPreviewState {

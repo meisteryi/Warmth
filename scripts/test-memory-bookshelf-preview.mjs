@@ -152,8 +152,16 @@ try {
   const sheetText = await page.$eval('[data-testid="bookshelf-sheet"]', (e) => e.innerText);
   check('표지 시트에 연월·종류·기록 수', /\d{4}년 \d{1,2}월/.test(sheetText) && /오늘의 질문/.test(sheetText) && /기록 \d+개/.test(sheetText));
   await click('bookshelf-open', 100);
+  await waitPhase('reading', 15000).catch(() => undefined);
+  check('읽기 버튼 → 실제 책 읽기 시작', (await phase()) === 'reading');
+  await page.evaluate(() => window.__bookshelf.closeBook());
+  await waitPhase('idle', 15000).catch(() => undefined);
+  check('책 덮기 → 책장으로 되돌림', (await phase()) === 'idle');
+  await page.evaluate((id) => window.__bookshelf.select(id), target.id);
+  await waitPhase('presented');
+  await page.evaluate(() => window.__bookshelf.open());
   await waitPhase('open');
-  check('펼쳐보기 → 펼침 상태', (await phase()) === 'open');
+  check('펼쳐보기(목록) → 펼침 상태', (await phase()) === 'open');
   const recs = await page.$$eval('[data-testid="bookshelf-record"]', (els) => els.length);
   check('펼친 책에 이 달 기록 목록', recs > 0, `${recs}건`);
   await shot('02-open');
@@ -186,7 +194,7 @@ try {
   // 서재 연결
   await page.evaluate((id) => window.__bookshelf.select(id), target.id);
   await waitPhase('presented');
-  await click('bookshelf-open', 100);
+  await page.evaluate(() => window.__bookshelf.open());
   await waitPhase('open');
   await click('bookshelf-to-archive', 1200);
   check('"서재에서 이 달 기록 보기" → 기존 서재로 이동', !(await exists('collection-view')));
@@ -225,7 +233,7 @@ try {
     for (const b of list) {
       await page.evaluate((id) => window.__bookshelf.select(id), b.id);
       await waitPhase('presented').catch(() => undefined);
-      await click('bookshelf-open', 100);
+      await page.evaluate(() => window.__bookshelf.open());
       await waitPhase('open').catch(() => undefined);
       const recs = await page.$$eval('[data-testid="bookshelf-record"]', (els) => els.map((e) => ({ t: e.innerText, sealed: e.dataset.sealed })));
       recs.forEach((r) => out.add(JSON.stringify(r)));

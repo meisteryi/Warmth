@@ -11,6 +11,12 @@ import { getShelfCopy, type ShelfLang } from '../copy';
 import type { BookshelfScene, SceneEvent, SceneStats } from '../render/BookshelfScene';
 import { hapticFeedback } from '@/lib/haptics';
 import { soundEngine } from '@/lib/audio';
+import type { BookContent, ReaderPhoto } from '../reader/types';
+import { getReaderCopy } from '../reader/readerCopy';
+import type { ReadingState } from '../render/readingSession';
+import type { PreparedBook } from '../render/prepareReading';
+import BookReaderOverlay from './BookReaderOverlay';
+import FallbackReader from './FallbackReader';
 
 export interface BookshelfApi {
   select: (id: string) => void;
@@ -23,6 +29,21 @@ export interface BookshelfApi {
   screenPositionOf: (id: string) => { x: number; y: number } | null;
   state: () => string;
   finishAll: () => void;
+  /** 꺼낸 책 펼쳐 읽기 (id 를 주면 꺼내서 바로 펼침, recordId 면 그 기록 쪽으로) */
+  read: (id?: string, recordId?: string) => void;
+  next: () => void;
+  prev: () => void;
+  goTo: (page: number) => void;
+  first: () => void;
+  last: () => void;
+  closeBook: () => void;
+  readingState: () => (ReadingState & { stats: Record<string, unknown> | null; toc: { recordId: string; page: number; sealed: boolean }[] }) | null;
+  /** 테스트: 넘기는 중간 장면 고정 / 해제 */
+  holdTurn: (dir: 1 | -1, theta: number, v0?: number) => boolean;
+  releaseHold: () => void;
+  setZoom: (z: number) => void;
+  /** 테스트: 조판된 모든 쪽의 글자 (텍스처에 그려지는 내용과 같다) */
+  readingTexts: () => string[];
 }
 
 export interface BookshelfViewProps {
@@ -42,6 +63,13 @@ export interface BookshelfViewProps {
   replayOpenToken?: number;
   onApi?: (api: BookshelfApi | null) => void;
   onToast?: (msg: string) => void;
+  /** 책 본문 (주면 '펼쳐 읽기' 가능). 봉인 규칙이 적용된 결과여야 한다 */
+  getBookContent?: (book: BookModel) => BookContent | null;
+  /** 책별 마지막으로 읽던 면 */
+  readingPosition?: (bookId: string) => number | null;
+  onReadingPosition?: (bookId: string, page: number) => void;
+  /** 펼쳐 읽기 화면에 들어가고 나올 때 (바깥 UI 를 잠시 숨기는 데 사용) */
+  onReadingChange?: (reading: boolean) => void;
 }
 
 function useReducedMotionPref(explicit?: boolean) {
@@ -65,7 +93,19 @@ export default function BookshelfView(p: BookshelfViewProps) {
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState<null | 'unavailable' | 'lost'>(null);
   const [retry, setRetry] = useState(0);
-  const [phase, setPhase] = useState<'idle' | 'busy' | 'presented' | 'open' | 'completing'>('idle');
+  const [phase, setPhase] = useState<'idle' | 'busy' | 'presented' | 'open' | 'completing' | 'reading'>('idle');
+  const [reader, setReader] = useState<null | { prepared: PreparedBook; bookId: string }>(null);
+  const [readState, setReadState] = useState<ReadingState | null>(null);
+  const [chrome, setChrome] = useState(true);
+  const [photo, setPhoto] = useState<ReaderPhoto | null>(null);
+  const [link, setLink] = useState<string | null>(null);
+  const [resume, setResume] = useState<number | null>(null);
+  const [edge, setEdge] = useState<{ dir: 1 | -1; n: number } | null>(null);
+  const [preparing, setPreparing] = useState(false);
+  const [fallbackBook, setFallbackBook] = useState<BookModel | null>(null);
+  const readerRef = useRef(reader);
+  const insetsRef = useRef({ top: 56, bottom: 52 });
+  const probeRef = useRef<HTMLDivElement>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const reduced = useReducedMotionPref(p.reducedMotion);
   const timeScaleRef = useRef(p.timeScale ?? 1);
@@ -106,6 +146,9 @@ export default function BookshelfView(p: BookshelfViewProps) {
 
   const onEventRef = useRef<(e: SceneEvent) => void>(() => undefined);
   const pendingOpen = useRef(false);
+  const pendingRecord = useRef<string | null>(null);
+  const startReadingRef = useRef<(recordId?: string) => Promise<void>>(async () => undefined);
+  const backRef = useRef<() => void>(() => undefined);
   const pendingCompletion = useRef<string[] | null>(null);
   const labelsRef = useRef({ c, lang });
   const recordsRef = useRef(p.records);
@@ -147,6 +190,7 @@ export default function BookshelfView(p: BookshelfViewProps) {
           reducedMotion: () => reducedRef.current,
           onEvent: (e) => onEventRef.current(e),
           onBackgroundTap: () => sceneRef.current?.returnBook(),
+          readingInsets: () => insetsRef.current,
         });
         sceneRef.current = scene;
         setReady(true);
@@ -179,11 +223,54 @@ export default function BookshelfView(p: BookshelfViewProps) {
             // ignore
           }
           break;
+        case 'readRequest':
+          void startReadingRef.current();
+          break;
+        case 'readingOpened':
+          setPhase('reading');
+          setChrome(true);
+          break;
+        case 'readingState': {
+          setReadState(e.state);
+          const r = readerRef.current;
+          if (r) p.onReadingPosition?.(r.bookId, e.state.page);
+          break;
+        }
+        case 'readingTurn':
+          soundEngine.playPageTurn();
+          hapticFeedback.light();
+          setResume(null);
+          break;
+        case 'readingEdge':
+          hapticFeedback.light();
+          setEdge((x) => ({ dir: e.dir, n: (x?.n ?? 0) + 1 }));
+          break;
+        case 'readingHit':
+          if (e.hit.kind === 'photo') setPhoto(e.hit.photo);
+          else if (e.hit.kind === 'link') setLink(e.hit.url);
+          else if (e.hit.kind === 'toc') {
+            hapticFeedback.light();
+            sceneRef.current?.reading?.goTo(e.hit.page);
+          }
+          break;
+        case 'readingChrome':
+          setChrome((v) => !v);
+          break;
+        case 'readingClosed':
+          setReader(null);
+          setReadState(null);
+          setPhoto(null);
+          setLink(null);
+          setResume(null);
+          soundEngine.playPaperRustle();
+          break;
         case 'presented':
           setPhase('presented');
           if (pendingOpen.current) {
             pendingOpen.current = false;
-            setTimeout(() => sceneRef.current?.open(), 250 * (timeScaleRef.current || 1));
+            const rec = pendingRecord.current ?? undefined;
+            pendingRecord.current = null;
+            setTimeout(() => void startReadingRef.current(rec), 250 * (timeScaleRef.current || 1));
           }
           break;
         case 'opened':
@@ -216,11 +303,92 @@ export default function BookshelfView(p: BookshelfViewProps) {
   useEffect(() => {
     const onPop = () => {
       const s = sceneRef.current;
-      if (s && (s.state === 'presented' || s.state === 'open')) s.returnBook();
+      if (s && (s.state === 'presented' || s.state === 'open' || s.state === 'reading')) s.returnBook();
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
+
+  // ── 펼쳐 읽기 ──
+  useEffect(() => {
+    readerRef.current = reader;
+  }, [reader]);
+  const isReading = phase === 'reading';
+  const onReadingChangeRef = useRef(p.onReadingChange);
+  useEffect(() => {
+    onReadingChangeRef.current = p.onReadingChange;
+  });
+  useEffect(() => {
+    onReadingChangeRef.current?.(isReading);
+  }, [isReading]);
+  const preparingRef = useRef(false);
+  const measureInsets = () => {
+    const el = probeRef.current;
+    let top = 0;
+    let bottom = 0;
+    if (el) {
+      const cs = getComputedStyle(el);
+      top = parseFloat(cs.paddingTop) || 0;
+      bottom = parseFloat(cs.paddingBottom) || 0;
+    }
+    insetsRef.current = { top: 50 + top, bottom: 46 + bottom };
+  };
+  useEffect(() => {
+    startReadingRef.current = async (recordId?: string) => {
+      const s = sceneRef.current;
+      const id = s?.selectedId;
+      const model = id ? modelOf(id) : null;
+      if (!s || !id || !model) return;
+      if (s.state !== 'presented' && s.state !== 'open') return;
+      const content = p.getBookContent?.(model) ?? null;
+      if (!content || p.gallery) {
+        s.open();
+        return;
+      }
+      if (preparingRef.current) return;
+      preparingRef.current = true;
+      setPreparing(true);
+      try {
+        const { prepareReading } = await import('../render/prepareReading');
+        const prepared = await prepareReading(model, content, s.pageAspectOf(id) ?? 0.65);
+        const s2 = sceneRef.current;
+        if (!s2 || s2.selectedId !== id || (s2.state !== 'presented' && s2.state !== 'open')) return;
+        measureInsets();
+        setReader({ prepared, bookId: id });
+        setChrome(true);
+        const target = recordId ? prepared.book.toc.find((t) => t.recordId === recordId)?.page ?? null : null;
+        const saved = p.readingPosition?.(id) ?? null;
+        if (s2.beginReading(prepared.input, target)) {
+          setPhase('reading');
+          soundEngine.playPaperRustle();
+          hapticFeedback.light();
+          setResume(target == null && saved != null && saved > 1 && saved < prepared.book.pages.length ? saved : null);
+        }
+      } finally {
+        preparingRef.current = false;
+        setPreparing(false);
+      }
+    };
+  });
+  useEffect(() => {
+    if (phase !== 'reading') return;
+    const onKey = (e: KeyboardEvent) => {
+      const r = sceneRef.current?.reading;
+      if (!r) return;
+      if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') r.next();
+      else if (e.key === 'ArrowLeft' || e.key === 'PageUp') r.prev();
+      else if (e.key === 'Home') r.goTo(0);
+      else if (e.key === 'End') r.goTo(r.n - 1);
+      else if (e.key === 'Escape') {
+        if (photo) setPhoto(null);
+        else if (link) setLink(null);
+        else backRef.current();
+      } else return;
+      e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
 
   // ── 선반 구성 ──
   const shelfKey = useMemo(
@@ -353,6 +521,53 @@ export default function BookshelfView(p: BookshelfViewProps) {
       screenPositionOf: (id) => sceneRef.current?.screenPositionOf(id) ?? null,
       state: () => sceneRef.current?.state ?? 'none',
       finishAll: () => sceneRef.current?.finishAll(),
+      read: (id, recordId) => {
+        const s = sceneRef.current;
+        if (!s) return;
+        if (id && s.selectedId !== id) {
+          if (s.state !== 'idle') {
+            s.finishAll();
+            s.returnBook();
+            s.finishAll();
+          }
+          pendingRecord.current = recordId ?? null;
+          pendingOpen.current = true;
+          s.select(id);
+          return;
+        }
+        void startReadingRef.current(recordId);
+      },
+      next: () => sceneRef.current?.reading?.next(),
+      prev: () => sceneRef.current?.reading?.prev(),
+      goTo: (q) => sceneRef.current?.reading?.goTo(q),
+      first: () => sceneRef.current?.reading?.goTo(0),
+      last: () => {
+        const r = sceneRef.current?.reading;
+        if (r) r.goTo(r.n - 1);
+      },
+      closeBook: () => sceneRef.current?.endReading(true),
+      readingState: () => {
+        const r = sceneRef.current?.reading;
+        const pr = readerRef.current;
+        if (!r || !pr) return null;
+        const s = r.stats();
+        return {
+          spread: r.spread,
+          spreads: r.S,
+          focus: r.focus,
+          visible: r.focus === 'left' ? [2 * r.spread - 1] : r.focus === 'right' ? [2 * r.spread] : [2 * r.spread - 1, 2 * r.spread],
+          page: r.focus === 'left' ? 2 * r.spread - 1 : 2 * r.spread,
+          pages: r.n,
+          zoom: r.zoom,
+          single: r.single,
+          stats: s,
+          toc: pr.prepared.book.toc.map((t) => ({ recordId: t.recordId, page: t.page, sealed: t.sealed })),
+        };
+      },
+      holdTurn: (dir, theta, v0) => sceneRef.current?.reading?.holdTurn(dir, theta, v0) ?? false,
+      releaseHold: () => sceneRef.current?.reading?.releaseHold(),
+      setZoom: (z) => sceneRef.current?.reading?.setZoom(z),
+      readingTexts: () => readerRef.current?.prepared.book.pages.map((pg) => pg.items.map((it) => (it.t === 'text' ? it.text : it.t === 'photo' ? `[photo:${it.photo.src}]` : '')).join('\n')) ?? [],
     });
     return () => p.onApi?.(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -365,6 +580,17 @@ export default function BookshelfView(p: BookshelfViewProps) {
   const back = () => {
     const s = sceneRef.current;
     if (!s) return;
+    if (s.state === 'reading') {
+      setChrome(false);
+      setResume(null);
+      s.endReading(true);
+      try {
+        if (window.history.state?.bookshelfBook) window.history.back();
+      } catch {
+        // ignore
+      }
+      return;
+    }
     if (s.state === 'presented' || s.state === 'open') {
       s.returnBook();
       try {
@@ -374,6 +600,10 @@ export default function BookshelfView(p: BookshelfViewProps) {
       }
     }
   };
+
+  useEffect(() => {
+    backRef.current = back;
+  });
 
   // ── WebGL 미지원 대체 화면 ──
   if (failed) {
@@ -389,9 +619,18 @@ export default function BookshelfView(p: BookshelfViewProps) {
               <span className="w-2 h-8 rounded-sm" style={{ background: DESIGN_BY_ID[b.designId].base }} />
               <span className="font-serif-warm text-[13.5px] text-stone-800">{c.monthTitle(b.year, b.month)} · {c.kind(b.kind)}</span>
               <span className="ml-auto text-[11.5px] font-sans-ui text-stone-500">{c.records(b.recordCount)}</span>
+              {p.getBookContent && (
+                <button type="button" data-testid="fallback-read" onClick={() => setFallbackBook(b)} className="ml-2 px-2.5 py-1 rounded-full bg-[#6B1724] text-amber-50 text-[11.5px] font-serif-warm">
+                  {getReaderCopy(lang).ui.read}
+                </button>
+              )}
             </li>
           ))}
         </ul>
+        {fallbackBook && p.getBookContent && (() => {
+          const content = p.getBookContent(fallbackBook);
+          return content ? <FallbackReader model={fallbackBook} content={content} lang={lang} onClose={() => setFallbackBook(null)} /> : null;
+        })()}
       </div>
     );
   }
@@ -535,13 +774,17 @@ export default function BookshelfView(p: BookshelfViewProps) {
                   <button
                     type="button"
                     data-testid="bookshelf-open"
+                    disabled={preparing}
                     onClick={() => {
-                      soundEngine.playPaperRustle();
-                      sceneRef.current?.open();
+                      if (p.getBookContent) void startReadingRef.current();
+                      else {
+                        soundEngine.playPaperRustle();
+                        sceneRef.current?.open();
+                      }
                     }}
                     className="flex-1 py-2.5 rounded-xl bg-[#6B1724] hover:bg-[#831D2D] text-amber-50 text-[13px] font-serif-warm font-bold inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition"
                   >
-                    <BookOpen className="w-4 h-4" /> {c.open}
+                    <BookOpen className="w-4 h-4" /> {preparing ? getReaderCopy(lang).ui.preparing : p.getBookContent ? getReaderCopy(lang).ui.read : c.open}
                   </button>
                 )}
                 {phase === 'open' && p.onOpenArchive && (
@@ -559,6 +802,36 @@ export default function BookshelfView(p: BookshelfViewProps) {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* 펼쳐 읽기 */}
+      {reader && (
+        <BookReaderOverlay
+          lang={lang}
+          book={reader.prepared.book}
+          content={reader.prepared.content}
+          state={readState}
+          chrome={chrome && phase === 'reading'}
+          onChrome={setChrome}
+          resumePage={phase === 'reading' ? resume : null}
+          onResume={() => {
+            if (resume != null) sceneRef.current?.reading?.goTo(resume);
+            setResume(null);
+          }}
+          onDismissResume={() => setResume(null)}
+          photo={photo}
+          onPhoto={setPhoto}
+          link={link}
+          onLink={setLink}
+          onClose={back}
+          onNext={() => sceneRef.current?.reading?.next()}
+          onPrev={() => sceneRef.current?.reading?.prev()}
+          onGoTo={(q) => sceneRef.current?.reading?.goTo(q)}
+          onZoom={(z) => sceneRef.current?.reading?.setZoom(z)}
+          edge={edge}
+          reduced={reduced}
+        />
+      )}
+      <div ref={probeRef} aria-hidden="true" className="absolute pointer-events-none invisible" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }} />
 
       {/* 접근성·키보드: 책 목록 (봉인 내용 없이 월·종류·개수만) */}
       <ul className="sr-only" data-testid="bookshelf-a11y">

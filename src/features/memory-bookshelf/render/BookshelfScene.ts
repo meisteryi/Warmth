@@ -8,6 +8,7 @@ import { CASE, layoutYear, layoutGallery, type ShelfLayout, type PlacedBook } fr
 import { Bookcase } from './bookcase';
 import { BookObject, BookAssets, type BookLabels } from './bookMesh';
 import { setMaxAnisotropy, disposeSharedTextures, getSheetTexture, type TitlePageInfo } from './textures';
+import { ReadingSession, type ReadingEvent, type ReadingInput } from './readingSession';
 
 export type SceneEvent =
   | { type: 'picked'; id: string }
@@ -17,7 +18,9 @@ export type SceneEvent =
   | { type: 'gathered'; id: string }
   | { type: 'settled'; id: string }
   | { type: 'completionDone' }
-  | { type: 'contextLost' };
+  | { type: 'contextLost' }
+  | { type: 'readRequest'; id: string }
+  | ReadingEvent;
 
 export interface SceneOptions {
   labels: (b: BookModel) => BookLabels;
@@ -26,6 +29,8 @@ export interface SceneOptions {
   reducedMotion: () => boolean;
   onEvent: (e: SceneEvent) => void;
   onBackgroundTap?: () => void;
+  /** 읽기 화면에서 위·아래 UI 가 차지하는 높이 (CSS px) */
+  readingInsets?: () => { top: number; bottom: number };
 }
 
 export interface SceneStats {
@@ -38,6 +43,7 @@ export interface SceneStats {
   textureMB: number;
   books: number;
   dpr: number;
+  reading: Record<string, unknown> | null;
 }
 
 type Ease = (t: number) => number;
@@ -63,6 +69,22 @@ const TAN = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const X_AXIS = new THREE.Vector3(1, 0, 0);
 const DISPLAY_TILT = THREE.MathUtils.degToRad(11);
+
+/** 책을 꺼냈을 때 · 읽을 때 뒤 배경: 가운데가 은은히 밝은 따뜻한 어둠 (스탠드 불빛 느낌) */
+function backdropTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createRadialGradient(128, 118, 10, 128, 128, 182);
+  g.addColorStop(0, '#4A3626');
+  g.addColorStop(0.55, '#2A1D14');
+  g.addColorStop(1, '#130C08');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 256);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
 
 function createRenderer(canvas: HTMLCanvasElement): THREE.WebGLRenderer | null {
   const configs: THREE.WebGLRendererParameters[] = [
@@ -106,7 +128,11 @@ export class BookshelfScene {
   private limits = { yMin: 0.5, yMax: 1.5, dMin: 1, dMax: 4 };
   private vel = { yaw: 0, y: 0 };
   // 선택 상태
-  state: 'idle' | 'busy' | 'presented' | 'open' | 'completing' = 'idle';
+  state: 'idle' | 'busy' | 'presented' | 'open' | 'completing' | 'reading' = 'idle';
+  /** 펼쳐 읽는 중인 책 */
+  reading: ReadingSession | null = null;
+  private isMobile = false;
+  private maxAniso = 4;
   selectedId: string | null = null;
   private turn = 0;
   private turnTarget = 0;
@@ -126,7 +152,8 @@ export class BookshelfScene {
     const r = createRenderer(canvas);
     if (!r) throw new Error('WEBGL_UNAVAILABLE');
     this.renderer = r;
-    const isMobile = typeof navigator !== 'undefined' && /iPhone|iPad|Android|Mobile/i.test(navigator.userAgent);
+    const isMobile = typeof navigator !== 'undefined' && (/iPhone|iPad|Android|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)));
+    this.isMobile = isMobile;
     this.dpr = Math.min(window.devicePixelRatio || 1, isMobile ? 2 : 2);
     r.setPixelRatio(this.dpr);
     r.outputColorSpace = THREE.SRGBColorSpace;
@@ -136,6 +163,7 @@ export class BookshelfScene {
     r.shadowMap.type = THREE.PCFSoftShadowMap;
     r.shadowMap.autoUpdate = false;
     setMaxAnisotropy(r.capabilities.getMaxAnisotropy());
+    this.maxAniso = Math.min(8, r.capabilities.getMaxAnisotropy());
 
     // 환경광(반사): 금박·황동이 은은하게 빛나도록
     try {
@@ -166,7 +194,7 @@ export class BookshelfScene {
     this.scene.add(fill);
 
     // 책을 꺼냈을 때 뒤 책장을 은은하게 가라앉히는 막
-    const dm = new THREE.MeshBasicMaterial({ color: '#1C130C', transparent: true, opacity: 0, depthWrite: false });
+    const dm = new THREE.MeshBasicMaterial({ color: '#FFFFFF', map: backdropTexture(), transparent: true, opacity: 0, depthWrite: false, toneMapped: false });
     this.dimPlane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), dm);
     this.dimPlane.renderOrder = 5;
     this.dimPlane.visible = false;
@@ -251,6 +279,11 @@ export class BookshelfScene {
   }
 
   private clearBooks() {
+    if (this.reading) {
+      this.reading.dispose();
+      this.reading = null;
+      this.renderer.setPixelRatio(this.dpr);
+    }
     this.selecting = false;
     this.pendingReturn = false;
     for (const b of this.books.values()) b.dispose();
@@ -363,6 +396,10 @@ export class BookshelfScene {
 
   private onDown = (e: PointerEvent) => {
     this.canvas.setPointerCapture?.(e.pointerId);
+    if (this.reading && this.state === 'reading') {
+      this.reading.pointerDown(e);
+      return;
+    }
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: performance.now() });
     this.vel.yaw = this.vel.y = 0;
     if (this.pointers.size === 2) {
@@ -374,6 +411,10 @@ export class BookshelfScene {
   };
 
   private onMove = (e: PointerEvent) => {
+    if (this.reading && this.state === 'reading') {
+      this.reading.pointerMove(e);
+      return;
+    }
     const p = this.pointers.get(e.pointerId);
     if (!p) return;
     const dx = e.clientX - p.x;
@@ -411,6 +452,11 @@ export class BookshelfScene {
   };
 
   private onUp = (e: PointerEvent) => {
+    if (this.reading && this.state === 'reading') {
+      this.reading.pointerUp(e);
+      this.pointers.clear();
+      return;
+    }
     const p = this.pointers.get(e.pointerId);
     this.pointers.delete(e.pointerId);
     if (this.pointers.size > 0) return;
@@ -423,6 +469,11 @@ export class BookshelfScene {
   };
 
   private onWheel = (e: WheelEvent) => {
+    if (this.reading && this.state === 'reading') {
+      e.preventDefault();
+      this.reading.wheel(e);
+      return;
+    }
     if (this.state !== 'idle') return;
     e.preventDefault();
     if (e.ctrlKey) {
@@ -451,6 +502,8 @@ export class BookshelfScene {
     }
     if (this.state === 'presented' || this.state === 'open') {
       if (!id || id !== this.selectedId) this.opts.onBackgroundTap?.();
+      // 꺼낸 책을 한 번 더 누르면 펼쳐 읽기
+      else this.opts.onEvent({ type: 'readRequest', id });
     }
   }
 
@@ -471,6 +524,7 @@ export class BookshelfScene {
 
   /** 진행 중인 모든 연출을 즉시 끝냄 (건너뛰기) */
   finishAll() {
+    this.reading?.finishAll();
     let guard = 0;
     while (this.tweens.length && guard++ < 50) {
       const list = this.tweens;
@@ -516,11 +570,11 @@ export class BookshelfScene {
     this.invalidate();
   }
 
-  private showDim(on: boolean, bo: BookObject | null) {
+  private showDim(on: boolean, bo: BookObject | null, level = 0.38, at?: number, ms?: number) {
     const mat = this.dimPlane.material as THREE.MeshBasicMaterial;
     if (on && bo) {
       const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
-      const d = this.presentPose(bo, 'open').dist + 0.35;
+      const d = at ?? this.presentPose(bo, 'open').dist + 0.35;
       this.dimPlane.position.copy(this.camera.position).addScaledVector(dir, d);
       this.dimPlane.quaternion.copy(this.camera.quaternion);
       const s = 2 * TAN * d * 1.2;
@@ -528,8 +582,8 @@ export class BookshelfScene {
       this.dimPlane.visible = true;
     }
     const from = mat.opacity;
-    const to = on ? 0.38 : 0;
-    this.tween(on ? 420 : 320, easeOut, (k) => {
+    const to = on ? level : 0;
+    this.tween(ms ?? (on ? 420 : 320), easeOut, (k) => {
       mat.opacity = from + (to - from) * k;
     }, () => {
       if (!on) this.dimPlane.visible = false;
@@ -623,6 +677,10 @@ export class BookshelfScene {
       this.pendingReturn = true;
       return;
     }
+    if (bo && this.state === 'reading') {
+      this.endReading(true);
+      return;
+    }
     if (!bo || (this.state !== 'presented' && this.state !== 'open')) return;
     this.state = 'busy';
     const wasOpen = bo.coverAngle > 0.01;
@@ -660,6 +718,85 @@ export class BookshelfScene {
       const a0 = bo.coverAngle;
       this.tween(420, easeInOut, (k) => bo.setCoverAngle(a0 * (1 - k)), fly, true);
     } else fly();
+  }
+
+  // ── 펼쳐 읽기 ─────────────────────────────────────────────
+  /** 쪽 폭/높이 비율 (조판용) */
+  pageAspectOf(id: string): number | null {
+    const bo = this.books.get(id);
+    if (!bo) return null;
+    const g = bo.readingGeom(0);
+    return g.pw / g.ph;
+  }
+
+  /** 꺼낸 책을 펼쳐 읽기 시작 (본문은 밖에서 조판해 넘긴다) */
+  beginReading(input: ReadingInput, startPage: number | null = null): boolean {
+    const id = this.selectedId;
+    const bo = id ? this.books.get(id) : null;
+    if (!bo || (this.state !== 'presented' && this.state !== 'open')) return false;
+    if (this.state === 'open') {
+      // 예전 '펼침(목록)' 상태에서 왔으면 표지를 덮은 상태 기준으로
+      bo.dropInterior();
+    }
+    this.state = 'reading';
+    this.turn = this.turnTarget = 0;
+    // 글자가 선명하도록 읽는 동안만 화소 밀도를 올린다 (최대 3)
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 3));
+    const rs = new ReadingSession(
+      {
+        camera: this.camera,
+        canvas: this.canvas,
+        timeScale: () => this.opts.timeScale(),
+        reducedMotion: () => this.opts.reducedMotion(),
+        invalidate: () => this.invalidate(),
+        emit: (e) => this.onReadingEvent(e),
+        maxAnisotropy: this.maxAniso,
+        isMobile: this.isMobile,
+        dpr: () => this.renderer.getPixelRatio(),
+        chromeInsets: () => this.opts.readingInsets?.() ?? { top: 56, bottom: 52 },
+      },
+      bo,
+      input
+    );
+    this.reading = rs;
+    // 배경: 가운데가 은은히 밝은 어둠으로 (책장은 다 가려진 뒤 그리지 않음)
+    const far = Math.max(rs.fitDist('spread'), this.presentPose(bo, 'open').dist) * 1.5 + 0.4;
+    this.showDim(true, bo, 1, far, 900);
+    rs.open(startPage);
+    return true;
+  }
+
+  private onReadingEvent(e: ReadingEvent) {
+    if (e.type === 'readingOpened') {
+      // 완전히 가려졌으니 책장·다른 책은 그리지 않는다 (읽는 동안 가볍게)
+      this.setShelfVisible(false);
+    }
+    this.opts.onEvent(e);
+  }
+
+  private setShelfVisible(v: boolean) {
+    if (this.bookcase) this.bookcase.group.visible = v;
+    for (const [id, b] of this.books) if (id !== this.selectedId) b.root.visible = v;
+    this.invalidate();
+  }
+
+  /** 책을 덮는다. andReturn=true 면 이어서 선반에 꽂는다 */
+  endReading(andReturn = true) {
+    const rs = this.reading;
+    const bo = this.selectedId ? this.books.get(this.selectedId) : null;
+    if (!rs || !bo || this.state !== 'reading' || rs.phase === 'closing') return;
+    this.setShelfVisible(true);
+    this.showDim(true, bo, 0.38, undefined, 700);
+    this.turn = 0;
+    const present = this.presentPose(bo, 'present');
+    rs.close(present, () => {
+      rs.dispose();
+      this.reading = null;
+      this.renderer.setPixelRatio(this.dpr);
+      this.state = 'presented';
+      this.opts.onEvent({ type: 'presented', id: bo.model.id });
+      if (andReturn) this.returnBook();
+    });
   }
 
   // ── 월간 완성 연출 ───────────────────────────────────────
@@ -835,6 +972,7 @@ export class BookshelfScene {
       this.applyCamera();
       this.needsRender = true;
     }
+    const readingBusy = this.reading ? this.reading.tick(now) : false;
     if (moving) this.renderer.shadowMap.needsUpdate = true;
     const t0 = performance.now();
     this.renderer.render(this.scene, this.camera);
@@ -842,7 +980,7 @@ export class BookshelfScene {
     this.frames.push(now);
     while (this.frames.length && now - this.frames[0] > 1000) this.frames.shift();
     this.needsRender = false;
-    if (this.tweens.length || Math.abs(this.vel.yaw) > 0.0002 || Math.abs(this.vel.y) > 0.0002) this.invalidate();
+    if (readingBusy || this.tweens.length || Math.abs(this.vel.yaw) > 0.0002 || Math.abs(this.vel.y) > 0.0002) this.invalidate();
   };
 
   stats(): SceneStats {
@@ -858,7 +996,8 @@ export class BookshelfScene {
       textures: info.memory.textures,
       textureMB: +(bytes / 1048576).toFixed(1),
       books: this.books.size,
-      dpr: this.dpr,
+      dpr: this.renderer.getPixelRatio(),
+      reading: this.reading?.stats() ?? null,
     };
   }
 
@@ -898,6 +1037,19 @@ export class BookshelfScene {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.fitCamera(false);
+    if (this.reading) {
+      this.reading.onResize();
+      // 배경 막도 새 화면비에 맞게
+      const mat = this.dimPlane.material as THREE.MeshBasicMaterial;
+      const bo = this.selectedId ? this.books.get(this.selectedId) : null;
+      if (bo && mat.opacity > 0) {
+        const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
+        const d = this.camera.position.distanceTo(this.dimPlane.position);
+        this.dimPlane.position.copy(this.camera.position).addScaledVector(dir, d);
+        const sc = 2 * TAN * d * 1.2;
+        this.dimPlane.scale.set(sc * this.aspect(), sc, 1);
+      }
+    }
     this.invalidate();
   }
 
@@ -934,6 +1086,7 @@ export class BookshelfScene {
     this.assets.dispose();
     disposeSharedTextures();
     this.dimPlane.geometry.dispose();
+    (this.dimPlane.material as THREE.MeshBasicMaterial).map?.dispose();
     (this.dimPlane.material as THREE.Material).dispose();
     this.envRT?.dispose();
     this.renderer.dispose();

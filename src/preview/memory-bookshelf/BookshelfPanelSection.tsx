@@ -5,6 +5,9 @@ import { buildBooks, getKstMonthKey, nextMonthStartMs, kstMonthStartMs, addMonth
 import { kstTimestamp } from '@/features/daily-discovery/schedule';
 import type { ShelfPreview } from './useShelfPreview';
 import { SCENARIOS } from './scenarios';
+import type { BookshelfApi } from '@/features/memory-bookshelf/components/BookshelfView';
+
+const api = (): BookshelfApi | null => (typeof window !== 'undefined' ? ((window as unknown as { __bookshelf?: BookshelfApi | null }).__bookshelf ?? null) : null);
 import { COUPLES } from './shelfStore';
 
 const btn = 'px-2 py-1.5 rounded-md border text-[10.5px] leading-tight transition border-slate-500 bg-slate-800 hover:bg-slate-700 text-slate-100';
@@ -115,6 +118,94 @@ export default function BookshelfPanelSection({
             );
           })}
         </div>
+      </Sec>
+
+      <Sec title="📖 책 읽기">
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            data-testid="sp-read-open"
+            className={btn}
+            onClick={() => {
+              openCollection();
+              const target = books.filter((b) => b.monthKey === addMonths(month, -1)).find((b) => b.kind === 'DIARY') ?? books.find((b) => b.status === 'IN_PROGRESS') ?? books[books.length - 1];
+              if (target) setTimeout(() => api()?.read(target.id), 120);
+            }}
+          >
+            책 펼쳐 읽기
+          </button>
+          <button
+            type="button"
+            data-testid="sp-read-replay"
+            className={btn}
+            onClick={() => {
+              const a = api();
+              const r = a?.readingState();
+              if (!a || !r) return;
+              if (r.spread < r.spreads - 1) a.next();
+              else a.prev();
+            }}
+          >
+            넘기기 다시 보기
+          </button>
+          <button type="button" data-testid="sp-read-slow" className={st.readSlow ? on : btn} onClick={() => shelf.update((s) => ({ ...s, readSlow: !s.readSlow }))}>
+            {st.readSlow ? '느리게 (5배) 켜짐' : '느리게 보기'}
+          </button>
+          <button type="button" data-testid="sp-read-first" className={btn} onClick={() => api()?.first()}>
+            첫 쪽으로
+          </button>
+          <button type="button" data-testid="sp-read-last" className={btn} onClick={() => api()?.last()}>
+            마지막 쪽으로
+          </button>
+          <button
+            type="button"
+            data-testid="sp-read-long"
+            className={btn}
+            onClick={() => {
+              const prev = addMonths(month, -1);
+              const go = () => {
+                const b = buildBooks({ coupleId: shelf.coupleId, records: shelf.records, nowMs }).find((x) => x.kind === 'DIARY' && x.monthKey === prev);
+                if (b) api()?.read(b.id, `reading:${prev}:Dlong`);
+              };
+              if (st.scenario !== 'reading') {
+                shelf.chooseScenario('reading');
+                openCollection();
+                return;
+              }
+              openCollection();
+              setTimeout(go, 120);
+            }}
+          >
+            긴 글 샘플
+          </button>
+          <button
+            type="button"
+            data-testid="sp-read-photos"
+            className={btn}
+            onClick={() => {
+              const prev = addMonths(month, -1);
+              const b = books.find((x) => x.kind === 'DIARY' && x.monthKey === prev);
+              if (st.scenario !== 'reading') {
+                shelf.chooseScenario('reading');
+                openCollection();
+                return;
+              }
+              openCollection();
+              if (b) setTimeout(() => api()?.read(b.id, `reading:${prev}:Dphotos`), 120);
+            }}
+          >
+            사진 샘플
+          </button>
+          <button type="button" data-testid="sp-add-late" className={btn} onClick={() => shelf.addLateRecord()}>
+            + 지난달 늦은 기록
+          </button>
+          <button type="button" data-testid="sp-remove-latest" className={btn} onClick={() => shelf.removeLatest('DIARY')}>
+            − 이번 달 마지막 일기 삭제
+          </button>
+        </div>
+        <p className="text-[10px] text-slate-400 leading-snug">
+          긴 글·사진 샘플은 &lsquo;📖 읽기 샘플&rsquo;의 지난달 교환일기 책에 있어요. (다른 샘플이면 먼저 전환 후 한 번 더 누르기)
+        </p>
       </Sec>
 
       <Sec title="연출">

@@ -194,7 +194,7 @@ export default function PreviewApp({ gratitude = false, bookshelf = false }: { g
     const viewerKey = state?.viewer ?? 'A';
     const meM = PREVIEW_MEMBERS[viewerKey];
     const ptM = PREVIEW_MEMBERS[otherMember(viewerKey)];
-    return { diaries: state?.diaries ?? [], days: state?.days ?? {}, weeks: gState ? Object.values(gState.weeks) : [], myId: meM.id, myName: meM.name, partnerName: ptM.name };
+    return { diaries: state?.diaries ?? [], days: state?.days ?? {}, weeks: gState ? Object.values(gState.weeks) : [], myId: meM.id, myName: meM.name, partnerName: ptM.name, partnerId: ptM.id };
   }, [state?.diaries, state?.days, state?.viewer, gState]);
   const shelf = useShelfPreview(nowMs, state?.viewer ?? 'A', shelfLive);
   const [shelfCompletionToken, setShelfCompletionToken] = useState(0);

@@ -397,6 +397,23 @@ function ribbonGeometry(dm: BookDims, hanging: boolean): THREE.BufferGeometry {
   return g;
 }
 
+/**
+ * 펼쳐 읽을 때 두 종이 묶음 두께: 실제 두께 그대로 쌓으면 두꺼운 책은 양쪽 높이 차가 커서
+ * 제본선 쪽 단면이 크게 드러나므로, 책상 위에 펼친 책처럼 눌린 두께(최대 1.4cm)로 나눈다.
+ */
+const READ_STACK_MAX = 0.014;
+/** 펼친 쪽에서 제본선으로 휘어 들어가는 부분 (쪽 폭 대비) */
+export const READ_GUTTER_U = 0.16;
+function readingStackTotal(xh: number) {
+  return Math.min(2 * xh, READ_STACK_MAX);
+}
+export function readingRightThickness(xh: number, leftFrac: number) {
+  return Math.max(0.0006, readingStackTotal(xh) * (1 - leftFrac));
+}
+export function readingLeftThickness(xh: number, leftFrac: number) {
+  return Math.max(0, readingStackTotal(xh) * leftFrac);
+}
+
 // ── 책 오브젝트 ────────────────────────────────────────────
 export interface BookLabels {
   kindLabel: string;
@@ -411,6 +428,7 @@ export class BookObject {
   readonly meshes: THREE.Mesh[] = [];
   private spine: THREE.Mesh;
   private front: THREE.Mesh;
+  private pages: THREE.Mesh;
   private ribbon: THREE.Mesh | null = null;
   private ribbonGeoms: THREE.BufferGeometry[] = [];
   private ownGeoms: THREE.BufferGeometry[] = [];
@@ -457,6 +475,7 @@ export class BookObject {
     const pg = pageBlockGeometry(dm);
     this.ownGeoms.push(pg);
     const pages = new THREE.Mesh(pg, assets.pageMaterial(d));
+    this.pages = pages;
 
     this.root.add(this.spine, this.frontPivot, back, pages);
     this.meshes.push(this.spine, this.front, back, pages);
@@ -592,6 +611,68 @@ export class BookObject {
   setCoverAngle(phi: number) {
     this.coverAngle = phi;
     this.frontPivot.rotation.y = -phi;
+  }
+
+  /**
+   * 펼쳐 읽기 자세: k=0 닫힌 책 구조, k=1 책상 위에 펼친 구조.
+   * 앞표지 경첩을 뒤표지 높이로 내리고(펼친 앞표지가 뒤표지와 같은 높이에 눕도록) 책등은 그 아래로 납작하게,
+   * 오른쪽 종이 묶음은 남은 쪽수(1 − leftFrac)만큼 얇아진다. 왼쪽 묶음은 ReadingRig 가 앞표지 위에 쌓는다.
+   */
+  setReadingMorph(k: number, leftFrac: number) {
+    const { T } = this.dims;
+    this.frontPivot.position.x = T / 2 - T * k;
+    const ss = 1 + ((BOARD_T * 1.4) / T - 1) * k;
+    this.spine.scale.x = ss;
+    this.spine.position.x = (-T / 2) * (1 - ss) - 0.0012 * k;
+    const xh = T / 2 - BOARD_T - 0.0004;
+    const rRead = readingRightThickness(xh, leftFrac) / (2 * xh);
+    const r = 1 + (rRead - 1) * k;
+    this.pages.scale.x = r;
+    this.pages.position.x = -xh * (1 - r);
+    // 제본선 쪽은 종이가 휘어 내려가므로 묶음은 그 앞에서 끝난다 (단면이 드러나지 않게)
+    const g = this.readingGeom(leftFrac);
+    const zb = this.dims.zs - 0.001;
+    const zEnd = g.zg - READ_GUTTER_U * g.pw;
+    const sz = 1 + ((zEnd - g.zf) / (zb - g.zf) - 1) * k;
+    this.pages.scale.z = sz;
+    this.pages.position.z = g.zf * (1 - sz);
+    if (this.ribbon) this.ribbon.visible = k < 0.4;
+  }
+
+  /** 펼치는 도중(k) 오른쪽 종이 묶음 윗면 높이 */
+  readingBlockTop(k: number, leftFrac: number): number {
+    const xh = this.dims.T / 2 - BOARD_T - 0.0004;
+    const rRead = readingRightThickness(xh, leftFrac) / (2 * xh);
+    const r = 1 + (rRead - 1) * k;
+    return -xh + 2 * xh * r;
+  }
+
+  /** 종이 단면 재질 (읽기 때 왼쪽 묶음에 재사용) */
+  edgeMaterial(): THREE.Material {
+    return this.assets.pageMaterial(this.design);
+  }
+
+  /** 펼친 상태(k=1)의 종이 치수 (책 로컬 좌표) */
+  readingGeom(leftFrac: number) {
+    const { T, H, D, zs } = this.dims;
+    const xh = T / 2 - BOARD_T - 0.0004;
+    const tr = readingRightThickness(xh, leftFrac);
+    const tl = readingLeftThickness(xh, leftFrac);
+    const zg = zs - 0.0015;
+    const zf = -D / 2 + SQUARE;
+    return {
+      /** 오른쪽 종이 윗면 */
+      xR: -xh + tr,
+      /** 왼쪽 종이 윗면 (펼친 앞표지 위) */
+      xL: -T / 2 + BOARD_T + tl,
+      tl,
+      zs,
+      zg,
+      zf,
+      pw: zg - zf,
+      ph: H - SQUARE * 2 - 0.004,
+      yC: H / 2,
+    };
   }
 
   /** 책 중심(월드) — 애니메이션 기준점 */
