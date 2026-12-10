@@ -13,6 +13,7 @@ import { Bell, Loader2, RefreshCw, ShieldCheck } from 'lucide-react';
 import type { DiaryData, RoomData } from '@/types/diary';
 import { getOrCreateUserId } from '@/lib/roomService';
 import { useLanguage } from '@/lib/i18n';
+import FeatureBoundary from '@/components/FeatureBoundary';
 import { soundEngine } from '@/lib/audio';
 import type { DiscoveryAnswerDraft, DiscoveryDayRecord } from '../types';
 import {
@@ -514,22 +515,38 @@ function DailyQuestionReminderCleanup() {
 
 export function DailyQuestionHomeCard(props: React.ComponentProps<typeof DailyQuestionHomeCardInner>) {
   if (!DAILY_QUESTION_ENABLED) return <DailyQuestionReminderCleanup />;
-  return <DailyQuestionHomeCardInner {...props} />;
+  return (
+    <FeatureBoundary name="DailyQuestion">
+      <DailyQuestionHomeCardInner {...props} />
+    </FeatureBoundary>
+  );
 }
 
 export function DailyQuestionLetterSection(props: React.ComponentProps<typeof DailyQuestionLetterSectionInner>) {
   if (!DAILY_QUESTION_ENABLED) return null;
-  return <DailyQuestionLetterSectionInner {...props} />;
+  return (
+    <FeatureBoundary name="DailyQuestion">
+      <DailyQuestionLetterSectionInner {...props} />
+    </FeatureBoundary>
+  );
 }
 
 export function DailyQuestionLibrary(props: React.ComponentProps<typeof DailyQuestionLibraryInner>) {
   if (!DAILY_QUESTION_ENABLED) return null;
-  return <DailyQuestionLibraryInner {...props} />;
+  return (
+    <FeatureBoundary name="DailyQuestion">
+      <DailyQuestionLibraryInner {...props} />
+    </FeatureBoundary>
+  );
 }
 
 export function DailyQuestionSettings(props: React.ComponentProps<typeof DailyQuestionSettingsInner>) {
   if (!DAILY_QUESTION_ENABLED) return null;
-  return <DailyQuestionSettingsInner {...props} />;
+  return (
+    <FeatureBoundary name="DailyQuestion">
+      <DailyQuestionSettingsInner {...props} />
+    </FeatureBoundary>
+  );
 }
 
 export { DAILY_QUESTION_ENABLED };

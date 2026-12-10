@@ -68,6 +68,8 @@ export interface BookshelfViewProps {
   onToast?: (msg: string) => void;
   /** 책 본문 (주면 '펼쳐 읽기' 가능). 봉인 규칙이 적용된 결과여야 한다 */
   getBookContent?: (book: BookModel) => BookContent | null;
+  /** 실제 서비스: 책을 꺼낼 때 본문을 비동기로 불러온다 (책장 진입 시에는 본문을 받지 않음). 봉인 규칙이 적용된 결과여야 한다 */
+  loadBookContent?: (book: BookModel) => Promise<BookContent | null>;
   /** 책별 마지막으로 읽던 면 */
   readingPosition?: (bookId: string) => number | null;
   onReadingPosition?: (bookId: string, page: number) => void;
@@ -147,6 +149,18 @@ export default function BookshelfView(p: BookshelfViewProps) {
   const [edge, setEdge] = useState<{ dir: 1 | -1; n: number } | null>(null);
   const [preparing, setPreparing] = useState(false);
   const [fallbackBook, setFallbackBook] = useState<BookModel | null>(null);
+  const [fallbackContent, setFallbackContent] = useState<BookContent | null>(null);
+  /** WebGL 없는 환경의 목록 열람: 본문을 (필요하면 비동기로) 불러와 펼친다 */
+  const openFallback = (b: BookModel) => {
+    const sync = p.getBookContent?.(b) ?? null;
+    setFallbackBook(b);
+    setFallbackContent(sync);
+    if (!sync && p.loadBookContent) {
+      p.loadBookContent(b)
+        .then((c) => setFallbackContent(c))
+        .catch(() => setFallbackBook(null));
+    }
+  };
   const readerRef = useRef(reader);
   const insetsRef = useRef({ top: 56, bottom: 52 });
   const probeRef = useRef<HTMLDivElement>(null);
@@ -426,11 +440,9 @@ export default function BookshelfView(p: BookshelfViewProps) {
     insetsRef.current = { top: 50 + top, bottom: 46 + bottom };
   };
   useEffect(() => {
-    const preparedFor = (id: string): Promise<PreparedBook> | null => {
+    const prepareWith = (id: string, model: BookModel, content: BookContent): Promise<PreparedBook> | null => {
       const s = sceneRef.current;
-      const model = modelOf(id);
-      const content = model && !p.gallery ? p.getBookContent?.(model) ?? null : null;
-      if (!s || !model || !content) return null;
+      if (!s) return null;
       const sig = contentSignature(content);
       const hit = prepCache.current.get(id);
       if (hit && hit.sig === sig) {
@@ -444,6 +456,19 @@ export default function BookshelfView(p: BookshelfViewProps) {
       prepCache.current.set(id, { sig, promise });
       while (prepCache.current.size > 3) prepCache.current.delete(prepCache.current.keys().next().value as string);
       return promise;
+    };
+    const preparedFor = (id: string): Promise<PreparedBook> | null => {
+      const model = modelOf(id);
+      if (!sceneRef.current || !model || p.gallery) return null;
+      const content = p.getBookContent?.(model) ?? null;
+      if (content) return prepareWith(id, model, content);
+      if (!p.loadBookContent) return null;
+      // 본문은 이때 처음 불러온다 (꺼내 든 책 한 권만)
+      return p.loadBookContent(model).then((c) => {
+        const pr = c ? prepareWith(id, model, c) : null;
+        if (!pr) throw new Error('NO_CONTENT');
+        return pr;
+      });
     };
     warmReadingRef.current = (id: string) => {
       const pr = preparedFor(id);
@@ -460,7 +485,7 @@ export default function BookshelfView(p: BookshelfViewProps) {
       if (!s || !id || !model) return;
       if (s.state !== 'presented' && s.state !== 'open') return;
       const content = p.getBookContent?.(model) ?? null;
-      if (!content || p.gallery) {
+      if ((!content && !p.loadBookContent) || p.gallery) {
         s.open();
         return;
       }
@@ -746,18 +771,15 @@ export default function BookshelfView(p: BookshelfViewProps) {
               <span className="w-2 h-8 rounded-sm" style={{ background: DESIGN_BY_ID[b.designId].base }} />
               <span className="font-serif-warm text-[13.5px] text-stone-800">{c.monthTitle(b.year, b.month)} · {c.kind(b.kind)}</span>
               <span className="ml-auto text-[11.5px] font-sans-ui text-stone-500">{c.records(b.recordCount)}</span>
-              {p.getBookContent && (
-                <button type="button" data-testid="fallback-read" onClick={() => setFallbackBook(b)} className="ml-2 px-2.5 py-1 rounded-full bg-[#6B1724] text-amber-50 text-[11.5px] font-serif-warm">
+              {(p.getBookContent || p.loadBookContent) && (
+                <button type="button" data-testid="fallback-read" onClick={() => openFallback(b)} className="ml-2 px-2.5 py-1 rounded-full bg-[#6B1724] text-amber-50 text-[11.5px] font-serif-warm">
                   {getReaderCopy(lang).ui.read}
                 </button>
               )}
             </li>
           ))}
         </ul>
-        {fallbackBook && p.getBookContent && (() => {
-          const content = p.getBookContent(fallbackBook);
-          return content ? <FallbackReader model={fallbackBook} content={content} lang={lang} onClose={() => setFallbackBook(null)} /> : null;
-        })()}
+        {fallbackBook && fallbackContent && <FallbackReader model={fallbackBook} content={fallbackContent} lang={lang} onClose={() => setFallbackBook(null)} />}
       </div>
     );
   }
@@ -770,7 +792,7 @@ export default function BookshelfView(p: BookshelfViewProps) {
 
       {/* 연도 선택 */}
       {!p.gallery && years.length > 1 && (
-        <div className="absolute top-3 left-3 right-28 z-10 flex gap-1.5 overflow-x-auto no-scrollbar" data-testid="bookshelf-years">
+        <div className="absolute top-3 left-3 right-48 z-10 flex gap-1.5 overflow-x-auto no-scrollbar" data-testid="bookshelf-years">
           {years.map((y) => (
             <button
               key={y}
@@ -824,7 +846,7 @@ export default function BookshelfView(p: BookshelfViewProps) {
           type="button"
           data-testid="bookshelf-skip"
           onClick={() => sceneRef.current?.finishAll()}
-          className="absolute top-3 right-3 z-20 inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-white/90 border border-stone-200 text-[12px] font-sans-ui text-stone-700 shadow-sm"
+          className="absolute top-16 right-4 z-20 inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-white/90 border border-stone-200 text-[12px] font-sans-ui text-stone-700 shadow-sm"
         >
           <FastForward className="w-3.5 h-3.5" /> {c.skip}
         </button>
@@ -906,7 +928,7 @@ export default function BookshelfView(p: BookshelfViewProps) {
                     data-testid="bookshelf-open"
                     disabled={preparing}
                     onClick={() => {
-                      if (p.getBookContent) void startReadingRef.current();
+                      if (p.getBookContent || p.loadBookContent) void startReadingRef.current();
                       else {
                         soundEngine.playPaperRustle();
                         sceneRef.current?.open();
@@ -914,7 +936,7 @@ export default function BookshelfView(p: BookshelfViewProps) {
                     }}
                     className="flex-1 py-2.5 rounded-xl bg-[#6B1724] hover:bg-[#831D2D] text-amber-50 text-[13px] font-serif-warm font-bold inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition"
                   >
-                    <BookOpen className="w-4 h-4" /> {preparing ? getReaderCopy(lang).ui.preparing : p.getBookContent ? getReaderCopy(lang).ui.read : c.open}
+                    <BookOpen className="w-4 h-4" /> {preparing ? getReaderCopy(lang).ui.preparing : p.getBookContent || p.loadBookContent ? getReaderCopy(lang).ui.read : c.open}
                   </button>
                 )}
                 {phase === 'open' && p.onOpenArchive && (
