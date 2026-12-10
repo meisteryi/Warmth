@@ -1,23 +1,26 @@
 # 오늘의 질문 · 감사일기 · 책장 — 통합 배포 계획
 
 > 대상: 배포 담당자 (Firebase · Vercel 소유 계정: meisteryi), 승인자 (youra)
-> 브랜치: `feature/journal-integration` (로컬 전용, 아직 push 하지 않음)
-> 상태: **승인 전. main 병합 · 운영 배포 · Firestore 규칙 배포 · 운영 데이터 변경은 하지 않았다.**
+> 브랜치: `feature/journal-integration` → `main` PR (2026-12-10 기준 origin/main `bb32750`)
+> 상태: **배포 전. main 병합 · 운영 배포 · Firestore 규칙 배포 · 운영 데이터 변경은 하지 않았다.** 배포는 meisteryi 쪽에서 진행한다.
 
 ---
 
 ## 1. 브랜치와 변경 범위
 
-main ← `feature/daily-discovery` (PR #1, +2) ← `feature/weekly-gratitude` (+1) ← `feature/memory-bookshelf` (+4, feefa00 포함) ← **`feature/journal-integration`** (+2)
+main(`bb32750`, PR #1 병합 = 오늘의 질문 운영 배포됨) ← `feature/weekly-gratitude` (+1) ← `feature/memory-bookshelf` (+4, feefa00 포함) ← **`feature/journal-integration`** (+3)
 
-- 일직선 구조라 충돌이 없다. origin/main(94b1133)에 공동작업자의 새 커밋은 없다.
-- PR #1 과 `feature/weekly-gratitude` 브랜치 자체는 건드리지 않았다. 통합 브랜치가 그 위에 쌓인다.
-- 이 브랜치를 병합하면 세 기능이 한 번에 들어간다. PR #1 을 먼저 병합하고, 그다음 통합 브랜치로 새 PR 을 여는 순서를 권장한다.
+- **오늘의 질문(PR #1)은 이미 main 에 병합 · 운영 배포됐다.** 이 브랜치와 main 의 공통 조상은 PR #1 의 마지막 커밋 `c414693` 이고, 병합 커밋 `bb32750` 의 내용은 `c414693` 과 완전히 같다. 그래서 **충돌이 없고 오늘의 질문 변경이 이 PR 에 중복으로 다시 들어가지 않는다.** (`git merge-tree` 로 충돌 0 확인)
+- 이 PR 이 오늘의 질문 코드에서 바꾸는 것은 두 곳뿐이다: cron 라우트에 일요일 감사 알림 호출 추가(`route.server.ts`, 6줄), 질문 저장소에 책장용 메타데이터 구독 함수 `subscribeDays` 추가.
+- 기억구슬 리뉴얼(`feature/memory-orbs`)은 **포함하지 않는다.** 다만 두 브랜치 모두 `MemoryJarView.tsx` 를 고치므로, 나중에 기억구슬을 병합할 때 그 파일에서 충돌이 날 수 있다. 이 PR 의 변경은 선택 prop 3개와 전환 버튼 3칸 표시뿐이다.
 
 | 커밋 | 내용 |
 |------|------|
+| 5294c7b | 감사일기 주간 프리뷰 (가상 데이터 전용) |
+| ef233bd · 9510088 · 296aefb · feefa00 | 3D 책장 프리뷰 · 읽기 화면 · 성능 최적화 |
 | d2cd1b5 | 감사일기 Firestore 저장소 · 보안 규칙 · 일요일 알림 (기존 08:00 cron 에 합침) |
 | 028c94b | 감사일기 운영 화면 · 책장 실제 기록 연결 · 기능별 스위치 · 오류 격리 |
+| a2fbb7f 외 | 배포 계획 · 보안 점검 문서 (main 최신화 · CORS 안내 포함) |
 
 ## 2. 데이터 구조 변경 (추가만 — 기존 필드 변경 · 삭제 · 이동 없음, 마이그레이션 없음)
 
@@ -51,26 +54,51 @@ main ← `feature/daily-discovery` (PR #1, +2) ← `feature/weekly-gratitude` (+
 | # | 작업 | 어디서 | 비용 |
 |---|------|--------|------|
 | 1 | **현재 운영 Firestore 규칙 백업** (콘솔 › Firestore › 규칙 › 내용 복사 보관) | Firebase 콘솔 | 무료 |
-| 2 | **Firestore 규칙 배포** — 기존 rooms/diaries 규칙은 그대로, `dailyQuestions` · `gratitudeWeeks` 블록만 추가 | `firebase deploy --only firestore:rules` | 무료 |
+| 2 | **Firestore 규칙 배포** — main 규칙(rooms · diaries · dailyQuestions)은 그대로, `gratitudeWeeks` 블록만 추가 (+95줄) | `firebase deploy --only firestore:rules` | 무료 |
 | 3 | Vercel 환경 변수: `FIREBASE_SERVICE_ACCOUNT_JSON`, `CRON_SECRET` (PR #1 과 같음, 감사 알림도 같은 값 사용) | Vercel › Settings › Environment Variables | 무료 |
 | 4 | cron-job.org 매일 08:00 KST 작업 (PR #1 과 같음 — **일요일 감사 알림도 이 호출 하나로 처리**, 추가 작업 불필요) | cron-job.org | 무료 |
-| 5 | (선택) Storage 버킷 CORS 설정 — 교환일기 사진이 Storage 주소로 저장된 경우 책 속 사진을 그리기 위함 | `gsutil cors set` | 무료 |
+| 5 | (선택) Storage 버킷 CORS 설정 — 아래 §4.1 | Google Cloud Shell 또는 gcloud CLI | 무료 |
 
 - 규칙의 백업본: 저장소 main 기준은 `docs/integration/firestore.rules.main-backup`. **콘솔의 실제 운영 규칙이 이것과 다를 수 있으므로 1번 백업은 꼭 콘솔에서 해야 한다.**
 - 현재 내 계정(youra)은 Firebase CLI 로그인이 안 되어 있고 Vercel 의 Warmth 프로젝트 접근 권한도 없다. 위 작업은 모두 meisteryi 계정이 필요하다.
 - 5번을 하지 않으면: Storage 주소 사진은 책(3D) 페이지에서 '🖼' 자리표시로 보이고, 눌러서 크게 보기는 정상. 앱 안에 저장된 사진(data URL)은 영향 없음.
+
+### 4.1 Storage CORS 설정 (선택, 무료)
+
+책 페이지는 사진을 WebGL 텍스처로 그리기 때문에 `crossOrigin='anonymous'` 로 불러온다 (`render/pageRender.ts`). Storage 버킷이 CORS 헤더를 주지 않으면 브라우저가 그리기를 막는다.
+
+1. `cors.json` 작성 — `origin` 에 **운영 도메인**(그리고 필요하면 Vercel 미리보기 도메인)을 넣는다:
+   ```json
+   [
+     {
+       "origin": ["https://<운영 도메인>"],
+       "method": ["GET"],
+       "responseHeader": ["Content-Type"],
+       "maxAgeSeconds": 3600
+     }
+   ]
+   ```
+2. 적용 (버킷 이름 = Vercel 의 `NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET` 값):
+   `gcloud storage buckets update gs://<버킷> --cors-file=cors.json`
+   (구 방식: `gsutil cors set cors.json gs://<버킷>`)
+3. 확인: `gcloud storage buckets describe gs://<버킷> --format="default(cors_config)"`
+4. 되돌리기: `gcloud storage buckets update gs://<버킷> --clear-cors`
+
+- CORS 는 '어느 사이트의 스크립트가 응답을 읽을 수 있는지'만 정한다. 접근 권한(누가 파일을 받을 수 있는지)은 바꾸지 않는다. Storage 다운로드 주소의 공개성 문제(S5)는 그대로다.
+- 앱 배포와 순서 상관없이 언제든 해도 된다.
 
 ## 5. 배포 순서 (승인 후)
 
 1. 운영 규칙 콘솔 백업 (§4-1)
 2. 규칙 배포 (§4-2). 이 시점에는 새 컬렉션을 쓰는 코드가 아직 없으므로 기존 앱에 영향 없음
 3. Vercel 환경 변수 확인 (§4-3) — 이미 PR #1 용으로 넣었다면 그대로
-4. **PR #1 병합 → 운영 배포 확인** (오늘의 질문만)
-5. 통합 브랜치 PR (감사일기 · 책장) 병합 → 운영 배포
+4. ~~PR #1 병합~~ — 완료 (오늘의 질문 운영 중)
+5. 이 PR (감사일기 · 책장) 병합 → Vercel 운영 배포
 6. 배포 후 확인: 홈 감사 카드(일요일 08:00 이후 도착), 서재 감사 탭, 유리병 [책장], 기존 교환일기 쓰기 · 개봉 · 서재 · 유리병
 7. cron 수동 호출 1회 → 집계 응답 확인 (일요일이면 `gratitudeClaimed` 포함)
 
-한 번에 하고 싶다면 4~5 를 합쳐 통합 브랜치 하나만 병합해도 된다 (PR #1 의 커밋을 포함).
+- 감사일기를 쓰는 코드가 배포되기 전에 2번(규칙)이 먼저 나가야 한다. 규칙이 없으면 감사 저장이 권한 오류로 실패한다(데이터 손상은 없음).
+- 문제가 보이면 §6 롤백. 기능 하나만 문제면 그 기능 스위치만 끈다.
 
 ## 6. 롤백
 
