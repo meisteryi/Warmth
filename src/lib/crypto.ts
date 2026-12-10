@@ -365,3 +365,14 @@ function base64ToBuffer(base64: string): Uint8Array {
   }
   return bytes;
 }
+
+/**
+ * 새 기능(오늘의 질문 · 감사일기)용 엄격한 암호화: 암호화에 실패하면 평문을 저장하지 않고 오류를 낸다.
+ * (기존 encryptText 는 하위 호환을 위해 실패 시 평문을 돌려준다 — 기존 교환일기 동작은 그대로 둔다)
+ */
+export async function encryptTextStrict(roomCode: string, plainText: string, roomSalt?: string): Promise<string> {
+  if (!plainText) return plainText;
+  const out = await encryptText(roomCode, plainText, roomSalt);
+  if (typeof out !== 'string' || !out.startsWith('e2ee:v1:')) throw new Error('ENCRYPTION_UNAVAILABLE');
+  return out;
+}

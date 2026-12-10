@@ -534,6 +534,52 @@ class SoundEngine {
     }
   }
 
+  // 4-1. 책장 넘기는 소리: 종이가 스치며 휘는 '스르륵' + 끝에 가볍게 내려앉는 소리
+  public playPageTurn() {
+    try {
+      this.runWhenReady((ctx) => {
+        const now = ctx.currentTime;
+        const dest = this.getDestination(ctx);
+        const dur = 0.42;
+        const n = Math.max(1, Math.floor(ctx.sampleRate * dur));
+        const buffer = ctx.createBuffer(1, n, ctx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < n; i++) {
+          const t = i / n;
+          // 앞쪽은 부드럽게 커지고, 끝에서 짧게 '톡'
+          const env = Math.sin(Math.min(1, t * 1.6) * Math.PI) * 0.75 + (t > 0.82 ? Math.exp(-(t - 0.82) * 40) * 0.6 : 0);
+          data[i] = (Math.random() * 2 - 1) * env;
+        }
+        const src = ctx.createBufferSource();
+        src.buffer = buffer;
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(3800, now);
+        filter.frequency.exponentialRampToValueAtTime(1400, now + dur);
+        filter.Q.setValueAtTime(0.9, now);
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(0.09, now + 0.06);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+        src.connect(filter);
+        filter.connect(gain);
+        gain.connect(dest);
+        src.start(now);
+        src.onended = () => {
+          try {
+            src.disconnect();
+            filter.disconnect();
+            gain.disconnect();
+          } catch {
+            // ignore
+          }
+        };
+      });
+    } catch {
+      // ignore
+    }
+  }
+
   // 5. 퍼즐 타일 슬라이드 탁! 소리 (Soft wooden tile click)
   public playTileSlideSound() {
     try {

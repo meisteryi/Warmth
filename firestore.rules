@@ -155,6 +155,73 @@ service cloud.firestore {
              get(/databases/$(database)/documents/rooms/$(roomCode)/dailyQuestions/$(dateKey)).data.revealedAt == null;
     }
 
+    // ---------------------------------------------------------------
+    // 감사일기 (gratitudeWeeks) — 오늘의 질문과 같은 수준(방 코드 기반)의 무결성 검증
+    // 주 문서: 도착(일요일 08:00 KST) 이후에만 생성, 상태 맵은 추가만, 공개는 두 사람 봉인 후에만 · 되돌릴 수 없음
+    // 본문 · 사진: 생성만 가능(봉인 후 수정 · 삭제 불가), 같은 트랜잭션에서 주 문서에 내 봉인이 기록되어야 함
+    // ---------------------------------------------------------------
+    function gratitudeArrival(weekKey) {
+      // 그 주 월요일 00:00 KST + 6일 8시간 = 일요일 08:00 KST = 월요일 00:00 UTC + 143시간
+      return timestamp.date(int(weekKey[0:4]), int(weekKey[5:7]), int(weekKey[8:10])) + duration.value(143, 'h');
+    }
+
+    function isValidGratitudeWeekCreate(weekKey, data) {
+      return data.weekKey == weekKey &&
+             data.schemaVersion is int &&
+             data.deliveredAt is string &&
+             data.openedAt is map && data.openedAt.size() == 0 &&
+             data.sealedAt is map && data.sealedAt.size() == 0 &&
+             data.itemCount is map && data.itemCount.size() == 0 &&
+             data.photoCount is map && data.photoCount.size() == 0 &&
+             data.revealedAt == null &&
+             request.time >= gratitudeArrival(weekKey);
+    }
+
+    function isValidGratitudeWeekUpdate(data, current) {
+      return data.weekKey == current.weekKey &&
+             data.schemaVersion == current.schemaVersion &&
+             data.deliveredAt == current.deliveredAt &&
+             data.openedAt is map && data.openedAt.size() <= 2 &&
+             data.sealedAt is map && data.sealedAt.size() <= 2 &&
+             onlyAddsKeys(data.openedAt, current.openedAt) &&
+             onlyAddsKeys(data.sealedAt, current.sealedAt) &&
+             onlyAddsKeys(data.itemCount, current.itemCount) &&
+             onlyAddsKeys(data.photoCount, current.photoCount) &&
+             // 봉인 · 항목 수 · 사진 수는 함께 기록된다
+             data.sealedAt.diff(current.sealedAt).addedKeys() == data.itemCount.diff(current.itemCount).addedKeys() &&
+             data.sealedAt.diff(current.sealedAt).addedKeys() == data.photoCount.diff(current.photoCount).addedKeys() &&
+             // 공개: 한 번 기록되면 영구 · 두 사람 모두 봉인했을 때만
+             (current.revealedAt == null
+                ? (data.revealedAt == null || data.sealedAt.size() == 2)
+                : data.revealedAt == current.revealedAt);
+    }
+
+    function gratitudeWeekPath(roomCode, weekKey) {
+      return /databases/$(database)/documents/rooms/$(roomCode)/gratitudeWeeks/$(weekKey);
+    }
+
+    // 이 요청(트랜잭션)에서 처음으로 봉인하는 경우에만
+    function isSealingNow(roomCode, weekKey, uid) {
+      return exists(gratitudeWeekPath(roomCode, weekKey)) &&
+             !(uid in get(gratitudeWeekPath(roomCode, weekKey)).data.sealedAt) &&
+             uid in getAfter(gratitudeWeekPath(roomCode, weekKey)).data.sealedAt;
+    }
+
+    function isValidGratitudeEntryCreate(roomCode, weekKey, uid, data) {
+      return data.memberId == uid &&
+             data.weekKey == weekKey &&
+             data.items is list && data.items.size() >= 1 && data.items.size() <= 12 &&
+             data.sealedAt is string &&
+             getAfter(gratitudeWeekPath(roomCode, weekKey)).data.sealedAt[uid] == data.sealedAt &&
+             isSealingNow(roomCode, weekKey, uid);
+    }
+
+    function isValidGratitudePhotoCreate(roomCode, weekKey, uid, data) {
+      return data.memberId == uid &&
+             data.src is string && data.src.size() <= 900000 && data.src.matches('^e2ee:v1:.*') &&
+             isSealingNow(roomCode, weekKey, uid);
+    }
+
     // 1. 방 (rooms) 컬렉션 규칙
     match /rooms/{roomCode} {
       // 6자리 코드로 방 조회 허용 (초대코드 입력 및 상태 동기화)
@@ -206,6 +273,34 @@ service cloud.firestore {
                            isValidDailyAnswerCreate(roomCode, dateKey, uid, request.resource.data);
           // 봉인된 답변은 수정·삭제 불가
           allow update, delete: if false;
+        }
+      }
+
+      // 4. 감사일기 (gratitudeWeeks) 서브컬렉션 규칙
+      match /gratitudeWeeks/{weekKey} {
+        allow get, list: if isValidRoomCode(roomCode);
+        allow create: if isValidRoomCode(roomCode) && isValidDateKey(weekKey) &&
+                         isValidGratitudeWeekCreate(weekKey, request.resource.data);
+        allow update: if isValidRoomCode(roomCode) && isValidDateKey(weekKey) &&
+                         isValidGratitudeWeekUpdate(request.resource.data, resource.data);
+        // 감사 기록 보존: 삭제 전면 차단
+        allow delete: if false;
+
+        match /entries/{uid} {
+          // 본문은 방 키로 암호화되어 저장됨 (공개 전 상대 본문 차단은 앱에서 처리 — 인증 도입 전 한계, docs/integration/SECURITY.md)
+          allow get: if isValidRoomCode(roomCode);
+          allow list: if false;
+          allow create: if isValidRoomCode(roomCode) && isValidDateKey(weekKey) && uid.size() <= 100 &&
+                           isValidGratitudeEntryCreate(roomCode, weekKey, uid, request.resource.data);
+          // 봉인된 감사일기는 수정 · 삭제 불가
+          allow update, delete: if false;
+
+          match /photos/{photoId} {
+            allow get, list: if isValidRoomCode(roomCode);
+            allow create: if isValidRoomCode(roomCode) && isValidDateKey(weekKey) && photoId.size() <= 60 &&
+                             isValidGratitudePhotoCreate(roomCode, weekKey, uid, request.resource.data);
+            allow update, delete: if false;
+          }
         }
       }
     }

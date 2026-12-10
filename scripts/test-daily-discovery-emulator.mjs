@@ -28,18 +28,18 @@ if (!projectId.startsWith('demo-')) {
 // 1) 앱 모듈 컴파일 (node_modules 아래에 두어 firebase 패키지를 그대로 해석)
 const out = path.join(root, 'node_modules', '.cache', 'warmth-dq-emulator');
 fs.mkdirSync(out, { recursive: true });
-const dir = path.join(root, 'src/features/daily-discovery');
-const files = ['types', 'questions', 'schedule', 'rules', 'archive', 'store', 'server/pushJob'].map((f) => path.join(dir, `${f}.ts`));
+const dir = path.join(root, 'src/features');
+const files = ['types', 'questions', 'schedule', 'rules', 'archive', 'store', 'server/pushJob'].map((f) => path.join(dir, 'daily-discovery', `${f}.ts`));
 execFileSync(
   process.execPath,
   [path.join(root, 'node_modules/typescript/bin/tsc'), '--outDir', out, '--rootDir', dir, '--module', 'commonjs', '--target', 'es2020', '--moduleResolution', 'node', '--esModuleInterop', '--skipLibCheck', '--strict', ...files],
   { stdio: 'inherit' }
 );
 const require = createRequire(path.join(out, 'x.js'));
-const Store = require('./store.js');
-const Job = require('./server/pushJob.js');
-const Q = require('./questions.js');
-const S = require('./schedule.js');
+const Store = require('./daily-discovery/store.js');
+const Job = require('./daily-discovery/server/pushJob.js');
+const Q = require('./daily-discovery/questions.js');
+const S = require('./daily-discovery/schedule.js');
 const { initializeApp } = require('firebase/app');
 const F = require('firebase/firestore');
 const admin = require('firebase-admin/app');

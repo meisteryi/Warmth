@@ -7,7 +7,7 @@ export * from './archive';
 export { default as QuestionArchive } from './components/QuestionArchive';
 export type { QuestionArchiveProps } from './components/QuestionArchive';
 export { default as LibrarySectionTabs } from './components/LibrarySectionTabs';
-export type { LibrarySection } from './components/LibrarySectionTabs';
+export type { LibrarySection, LibrarySectionExtended } from './components/LibrarySectionTabs';
 export { default as DailyDiscoveryCard, SealedNoteIcon } from './components/DailyDiscoveryCard';
 export { default as QuestionReveal, QUESTION_OPEN_DURATION_S } from './components/QuestionEnvelope';
 export type { DiscoveryDayEntry } from './components/DailyDiscoveryCard';

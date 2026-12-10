@@ -1,5 +1,5 @@
 /**
- * GET /api/daily-question/cron — 오늘의 질문 08:00(KST) 도착 알림 발송
+ * GET /api/daily-question/cron — 오늘의 질문(매일) · 감사 노트(일요일) 08:00(KST) 도착 알림 발송
  *
  * 호출자: cron-job.org(주, 매일 08:00 KST) + Vercel Cron(백업, vercel.json)
  * 인증: Authorization: Bearer ${CRON_SECRET}  (Vercel Cron은 CRON_SECRET 설정 시 자동으로 이 헤더를 붙인다)
@@ -73,8 +73,10 @@ export async function GET(req: Request) {
   if (!isAuthorized(req)) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
-  // 롤백 스위치: 기능이 꺼져 있으면 아무것도 보내지 않는다
-  if (process.env.NEXT_PUBLIC_DAILY_QUESTION_ENABLED === 'false') {
+  // 롤백 스위치: 기능별로 끌 수 있다 (둘 다 꺼져 있으면 아무것도 보내지 않는다)
+  const daily = process.env.NEXT_PUBLIC_DAILY_QUESTION_ENABLED !== 'false';
+  const gratitude = process.env.NEXT_PUBLIC_WEEKLY_GRATITUDE_ENABLED !== 'false';
+  if (!daily && !gratitude) {
     return NextResponse.json({ skipped: 'disabled' }, { headers: { 'Cache-Control': 'no-store' } });
   }
   if (!configureVapid()) {
@@ -82,7 +84,7 @@ export async function GET(req: Request) {
   }
   try {
     const db = getFirestore(getAdminApp());
-    const result = await runDailyQuestionPushJob({ db, nowMs: Date.now(), send: sendWebPush });
+    const result = await runDailyQuestionPushJob({ db, nowMs: Date.now(), send: sendWebPush, daily, gratitude });
     // 개인 식별 정보 없이 집계만 반환
     return NextResponse.json(result, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {

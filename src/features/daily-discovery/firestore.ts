@@ -3,7 +3,7 @@
  * 저장 로직은 store.ts에 있고, 이 파일은 실제 앱 인스턴스를 주입만 한다.
  */
 import { db } from '@/lib/firebase';
-import { decryptText, encryptText } from '@/lib/crypto';
+import { decryptText, encryptTextStrict } from '@/lib/crypto';
 import { getOrFetchRoomSalt } from '@/lib/roomService';
 import { createDailyQuestionStore, type DailyQuestionStore } from './store';
 
@@ -16,7 +16,7 @@ export function getDailyQuestionStore(roomCode: string): Promise<DailyQuestionSt
       createDailyQuestionStore({
         db,
         roomCode,
-        encrypt: (t) => encryptText(roomCode, t, salt),
+        encrypt: (t) => encryptTextStrict(roomCode, t, salt),
         decrypt: (t) => decryptText(roomCode, t, salt),
       })
     );

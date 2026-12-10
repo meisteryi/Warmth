@@ -43,7 +43,7 @@ import {
 import { soundEngine } from '@/lib/audio';
 import WarmthHanjaIcon from '@/components/WarmthHanjaIcon';
 import { useLanguage } from '@/lib/i18n';
-import LibrarySectionTabs, { type LibrarySection } from '@/features/daily-discovery/components/LibrarySectionTabs';
+import LibrarySectionTabs, { type LibrarySectionExtended as LibrarySection } from '@/features/daily-discovery/components/LibrarySectionTabs';
 
 interface WarmthStats {
   totalDiaries: number;
@@ -94,6 +94,9 @@ interface ArchiveModalProps {
   isInlineView?: boolean;
   /** 오늘의 질문 문답집. 주어지면 상단에 '교환일기 | 오늘의 질문' 구분 탭이 생긴다. 기존 교환일기 영역은 변경 없음 */
   renderQuestionArchive?: (ctx: { openDiaryById: (diaryId: string) => void }) => React.ReactNode;
+  /** 감사일기 탭. 주어지면 구분 탭에 '감사일기'가 추가된다 */
+  renderGratitudeArchive?: () => React.ReactNode;
+  gratitudeLabel?: string;
   initialSection?: LibrarySection;
   questionCount?: number;
   onSectionChange?: (section: LibrarySection) => void;
@@ -134,6 +137,8 @@ export default function ArchiveModal({
   renderQuestionArchive,
   initialSection,
   questionCount,
+  renderGratitudeArchive,
+  gratitudeLabel,
   onSectionChange,
 }: ArchiveModalProps) {
   const { language, t } = useLanguage();
@@ -150,13 +155,15 @@ export default function ArchiveModal({
   const [isLoading, setIsLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'LIST' | 'REPORT' | 'BOOKLET'>(initialTab || 'LIST');
+  const sectionAvailable = (s?: LibrarySection) =>
+    s === 'QUESTION' ? Boolean(renderQuestionArchive) : s === 'GRATITUDE' ? Boolean(renderGratitudeArchive) : s === 'DIARY';
   const [librarySection, setLibrarySection] = useState<LibrarySection>(
-    renderQuestionArchive && initialSection === 'QUESTION' ? 'QUESTION' : 'DIARY'
+    initialSection && sectionAvailable(initialSection) ? initialSection : 'DIARY'
   );
   const [prevInitialSection, setPrevInitialSection] = useState(initialSection);
   if (prevInitialSection !== initialSection) {
     setPrevInitialSection(initialSection);
-    if (renderQuestionArchive && initialSection) setLibrarySection(initialSection);
+    if (initialSection && sectionAvailable(initialSection)) setLibrarySection(initialSection);
   }
 
   // 문답집에서 연결된 교환일기로 이동 (상대의 미개봉 편지는 열람하지 않고 봉인 화면으로)
@@ -959,20 +966,26 @@ export default function ArchiveModal({
         </div>
       </div>
 
-      {renderQuestionArchive && (
+      {(renderQuestionArchive || renderGratitudeArchive) && (
         <div className={isInlineView ? 'mb-3' : 'px-3 sm:px-6 pt-3 bg-[#FAF6EE]'}>
-          <LibrarySectionTabs
+          <LibrarySectionTabs<LibrarySection>
             value={librarySection}
             onChange={(next) => {
               setLibrarySection(next);
               onSectionChange?.(next);
             }}
             questionCount={questionCount}
+            hideQuestion={!renderQuestionArchive}
+            gratitudeLabel={renderGratitudeArchive ? gratitudeLabel || (language === 'en' ? 'Gratitude' : '감사일기') : undefined}
           />
         </div>
       )}
 
-      {librarySection === 'QUESTION' && renderQuestionArchive ? (
+      {librarySection === 'GRATITUDE' && renderGratitudeArchive ? (
+        <div className={isInlineView ? 'flex-1 pb-4' : 'flex-1 overflow-y-auto p-4 sm:p-6'} data-testid="library-gratitude-section">
+          {renderGratitudeArchive()}
+        </div>
+      ) : librarySection === 'QUESTION' && renderQuestionArchive ? (
         <div className={isInlineView ? 'flex-1 pb-4' : 'flex-1 overflow-y-auto p-4 sm:p-6'} data-testid="library-question-section">
           {renderQuestionArchive({ openDiaryById })}
         </div>
