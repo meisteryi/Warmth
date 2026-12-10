@@ -165,6 +165,7 @@ export class ShipModel {
     };
     this.group.add(node);
     node.updateMatrixWorld(true);
+    const flameAt: THREE.Object3D[] = [];
     node.traverse((o) => {
       const ud = o.userData;
       const mesh = o as THREE.Mesh;
@@ -195,18 +196,23 @@ export class ShipModel {
       if (ud.decal) {
         info.decals.push({ kind: ud.decal, node: o, w: ud.w ?? 0.2, h: ud.h ?? 0.1, normal: bl2three(ud.normal).normalize() });
       }
-      if (ud.flame) {
-        const f = new Flame(ud.radius ?? 0.3, ud.length ?? 1.2, ud.style ?? 'bell', this.mats);
-        f.group.visible = false;
-        o.add(f.group);
-        info.flames.push(f);
-      }
+      if (ud.flame) flameAt.push(o);
       if (ud.jet) info.jets.push({ node: o, dir: bl2three(ud.jet).normalize(), size: ud.size ?? 0.05 });
       if (ud.lamp || ud.spot) info.lamps.push(o);
     });
+    // 경계 상자는 실제 부품 형상만 (불꽃은 아래에서 붙인다 — traverse 중에 붙이면 불꽃 메시가
+    // meshes·경계 상자에 섞여 엔진 상자가 1m 넘게 아래로 늘어나고, 운반 상자도 그만큼 커졌다)
     const box = new THREE.Box3().setFromObject(node);
     box.getCenter(info.center);
     info.radius = box.getSize(new THREE.Vector3()).length() / 2;
+    for (const o of flameAt) {
+      const ud = o.userData;
+      const f = new Flame(ud.radius ?? 0.3, ud.length ?? 1.2, ud.style ?? 'bell', this.mats);
+      f.group.visible = false;
+      f.group.userData.fx = true;
+      o.add(f.group);
+      info.flames.push(f);
+    }
     this.parts.set(key, info);
     for (const d of info.decals) this.buildDecal(d);
   }

@@ -79,7 +79,10 @@ export class RobotArm {
     const sh = Math.PI / 2 - u1;
     const el = -u2 - sh;
     const wr = pitch - sh - el;
-    Object.assign(this.target, { yaw, sh, el, wr, roll });
+    // yaw 는 ±π 경계에서 atan2 가 반대편으로 튄다 → 현재 각도에서 가장 가까운 등가각 선택 (팔이 한 바퀴 휘두르지 않게)
+    const cur = this.target.yaw;
+    const yawN = yaw + Math.round((cur - yaw) / (Math.PI * 2)) * Math.PI * 2;
+    Object.assign(this.target, { yaw: yawN, sh, el, wr, roll });
   }
 
   rest() {
@@ -100,17 +103,35 @@ export class RobotArm {
     this.apply();
   }
 
+  /**
+   * 잡고 따라가기 모드: 목표에 한 번 도달한 뒤에는 관절을 목표에 '강체로' 붙인다.
+   * (지수 추종만 쓰면 부품이 움직이는 동안 집게가 부품 뒤로 처져 미끄러지듯 보였다)
+   */
+  private latched = false;
+  track(on: boolean) {
+    this.tracking = on;
+    if (!on) this.latched = false;
+  }
+  private tracking = false;
+
   update(dt: number) {
     let mv = false;
+    let maxErr = 0;
     for (const k of Object.keys(this.ang) as (keyof RobotArm['ang'])[]) {
       const d = this.target[k] - this.ang[k];
+      if (k !== 'grip') maxErr = Math.max(maxErr, Math.abs(d));
+      if (this.latched && k !== 'grip') {
+        this.ang[k] = this.target[k];
+        continue;
+      }
       const lim = (k === 'roll' ? 8 : k === 'grip' ? 4 : this.speed) * dt;
-      // 가감속: 남은 거리에 비례(스무스 정지) + 최대 속도 제한
-      const step = THREE.MathUtils.clamp(d * Math.min(1, dt * 6), -lim, lim);
+      // 가감속: 남은 거리에 비례(스무스 정지, 프레임 시간 독립) + 최대 속도 제한
+      const step = THREE.MathUtils.clamp(d * (1 - Math.exp(-dt * 7)), -lim, lim);
       if (Math.abs(d) > 1e-4) mv = true;
       this.ang[k] += step;
     }
-    this.moving = mv;
+    if (this.tracking && !this.latched && maxErr < 0.02) this.latched = true;
+    this.moving = mv || this.latched;
     this.apply();
   }
 

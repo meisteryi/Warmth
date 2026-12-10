@@ -6,7 +6,10 @@ import * as THREE from 'three';
 import type { DesignId, PartKey } from '@/features/our-universe/stages';
 import { chunksNeeded, STAGES } from '@/features/our-universe/stages';
 import type { Customization } from '@/features/our-universe/customization';
-import { Stage3D, type QualityTier } from './core';
+import { ORDER, Stage3D, type QualityTier } from './core';
+import { CameraDirector, type FrameRequest } from './camera';
+import { SpaceView, locationFor, locationInfo, type Facts, type LocationId, type LocationInfo } from './spaceview';
+import { disposeSpaceTextures } from './space';
 import { createHangarEnv, createMatLib, type MatLib } from './materials';
 import { Hangar } from './hangar';
 import { ShipModel } from './ship';
@@ -31,9 +34,18 @@ export class World {
   private shakeAmp = 0;
   private shakeT = 0;
   private offFrame: () => void;
+  private offFrames: (() => void)[] = [];
+  readonly cam: CameraDirector;
+  /** 연출 중 연속 가림 감시 (로봇팔이 시선에 들어오면 다시 프레이밍) */
+  guard = false;
+  private guardT = 0;
   private env: THREE.Texture;
   /** 화면에 표시 중인 진행 단계 (조립 완료 기준) */
   shownUpTo = 0;
+  /** 언박싱 → 조립 인계 (부품을 잡은 로봇팔 + 출발 자세) */
+  handoff: { key: PartKey; node: THREE.Vector3; release: (keep?: boolean) => void } | null = null;
+  /** 최근 운송 케이스 (테스트 검사용) */
+  lastCase: import('./case').TransportCase | null = null;
   mode: ViewMode = 'exterior';
   private disposed = false;
   roomLoop: ReturnType<SoundKit['loop']> | null = null;
@@ -64,14 +76,23 @@ export class World {
       sound: this.sound,
       haptic: this.haptic,
       wake: () => this.stage.wake(1500),
+      interact: (on) => (this.stage.interacting = Math.max(0, this.stage.interacting + (on ? 1 : -1))),
     });
+    this.cam = new CameraDirector(this.hangar);
+    // 프레임 순서 고정: 입력(제스처) → 연출(디렉터, 별도 등록) → 따라가기(로봇팔 목표) → 시뮬레이션(pivot·관절) → 화면(흔들림)
     let lastNow = performance.now();
-    this.offFrame = this.stage.onFrame((dt, t) => {
-      const now = performance.now();
-      const raw = Math.min(0.1, (now - lastNow) / 1000);
-      lastNow = now;
-      this.frame(dt, t, raw);
-    });
+    let raw = 0;
+    this.offFrames.push(
+      this.stage.onFrame((dt) => {
+        const now = performance.now();
+        raw = Math.min(0.1, (now - lastNow) / 1000);
+        lastNow = now;
+        this.gestures.frame(dt, raw);
+      }, ORDER.INPUT),
+      this.stage.onFrame((dt, t) => this.simulate(dt, t), ORDER.SIM),
+      this.stage.onFrame(() => this.view(raw), ORDER.VIEW),
+    );
+    this.offFrame = () => this.offFrames.splice(0).forEach((f) => f());
     this.stage.onContextRestored = () => {
       // 컨텍스트 복구: 환경맵 재생성 (지오메트리·재질은 three 가 다시 업로드)
       this.env.dispose();
@@ -140,7 +161,8 @@ export class World {
       for (const p of ship.parts.values()) {
         p.over = {};
         ship.heat(p.key, 0, 0);
-        ship.resetPart(p.key);
+        // 인계 중인 부품은 잡힌 자리 그대로 (홈으로 순간이동 금지)
+        if (this.handoff?.key !== p.key) ship.resetPart(p.key);
       }
       ship.fold = { wings: 1, gear: 1, mast: 1, solar: 1 };
       ship.throttle = 0;
@@ -182,7 +204,8 @@ export class World {
     this.shakeAmp = Math.max(this.shakeAmp, amp);
   }
 
-  private frame(dt: number, t: number, raw: number) {
+  /** 최종 변환 확정: 우주선 pivot · 로봇팔 관절 · 입자 */
+  private simulate(dt: number, t: number) {
     this.ship?.update(dt, t);
     this.hangar.update(dt, t);
     this.mats.setFlowTime(t);
@@ -192,51 +215,162 @@ export class World {
       p.update(dt);
     }
     this.fx.rings.update(dt);
-    this.gestures.frame(dt, raw);
-    // 카메라 미세 진동 (OrbitControls 가 매 프레임 lookAt 을 다시 하므로 누적되지 않는다)
+    this.envUpdate?.(dt, t);
+    if (this.fx.sparks.alive || this.fx.puffs.alive || this.fx.smoke.alive || this.fx.rings.alive || this.hangar.armsMoving) this.stage.wake(150);
+  }
+  /** 지속 환경(우주·착륙지) 갱신 훅 */
+  envUpdate: ((dt: number, t: number) => void) | null = null;
+
+  /** 렌더 직전: 카메라 흔들림 + 연속 가림 감시 */
+  private view(raw: number) {
+    // 흔들림: 61Hz/47Hz 사인(버징 떨림) 대신 부드러운 값 노이즈(약 9Hz) + 빠른 감쇠 → '묵직한 충격'
     if (this.shakeAmp > 0.0005) {
       this.shakeT += raw;
       const a = this.shakeAmp;
-      this.stage.camera.rotateX(Math.sin(this.shakeT * 61) * a * 0.012);
-      this.stage.camera.rotateY(Math.sin(this.shakeT * 47 + 1) * a * 0.012);
-      this.shakeAmp *= Math.pow(0.08, raw);
+      this.stage.camera.rotateX(vnoise(this.shakeT * 9) * a * 0.01);
+      this.stage.camera.rotateY(vnoise(this.shakeT * 9 + 37.1) * a * 0.01);
+      this.shakeAmp *= Math.pow(0.03, raw);
       this.stage.wake(200);
     }
-    if (this.fx.sparks.alive || this.fx.puffs.alive || this.fx.smoke.alive || this.fx.rings.alive || this.hangar.armsMoving) this.stage.wake(150);
-  }
-
-  /** 우주선 기준 카메라 이동 */
-  frameOn(target: THREE.Vector3, distance: number, azimuthDeg: number, elevDeg: number, dur = 1.2, fov?: number) {
-    const az = (azimuthDeg * Math.PI) / 180;
-    const el = (elevDeg * Math.PI) / 180;
-    const pos = new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)).multiplyScalar(distance).add(target);
-    pos.y = Math.max(0.25, pos.y);
-    // 격납고 벽(반지름 9m) 밖으로 나가지 않도록 — 대상 쪽으로 당긴다
-    if (this.hangar.group.visible) {
-      const lim = 8.1;
-      const r = Math.hypot(pos.x, pos.z);
-      if (r > lim) {
-        const dir = pos.clone().sub(target);
-        // pos = target + dir*s 에서 수평 반지름이 lim 이 되는 s 를 이분 탐색
-        let lo = 0;
-        let hi = 1;
-        for (let i = 0; i < 20; i++) {
-          const m = (lo + hi) / 2;
-          const p = target.clone().addScaledVector(dir, m);
-          if (Math.hypot(p.x, p.z) > lim) hi = m;
-          else lo = m;
-        }
-        pos.copy(target).addScaledVector(dir, lo);
+    // 손가락이 닿아 있는 동안에는 재구도하지 않는다 (화면↔3D 매핑이 손 아래에서 바뀌면 부품이 튄다)
+    if (this.guard && !this.stage.flying && this.hangar.group.visible && this.stage.interacting === 0) {
+      this.guardT += raw;
+      if (this.guardT > 0.5) {
+        this.guardT = 0;
+        const occ = this.cam.currentOcclusion(this.stage.camera.position);
+        if (occ > 0.34 && this.cam.last) this.frameReq({ ...this.cam.last, dur: 0.9 });
       }
     }
-    this.stage.flyTo(pos, target, dur, fov);
   }
+
+  /**
+   * 우주선 기준 카메라 이동 — 가림 회피(CameraDirector) + 보이는 영역 맞춤.
+   * subject: 반드시 보여야 하는 경계 상자 (부품 + 결합 지점)
+   */
+  frameOn(target: THREE.Vector3, distance: number, azimuthDeg: number, elevDeg: number, dur = 1.2, fov?: number | null, subject?: THREE.Box3 | null) {
+    this.frameReq({ target: target.clone(), distance, az: azimuthDeg, el: elevDeg, dur, fov, subject: subject ?? null });
+  }
+
+  frameReq(req: FrameRequest) {
+    const st = this.stage;
+    this.cam.restore();
+    // 직전 샷에서 벽 때문에 넓혔던 화각은 그 샷에만 — 다음 요청은 원래 화각 기준
+    const keep = this.widenedFrom;
+    this.widenedFrom = undefined;
+    const fov = req.fov === undefined ? (keep !== undefined ? keep : st.camera.fov) : (req.fov ?? st.baseFov);
+    const from = { p: st.camera.position.clone(), t: st.controls.target.clone() };
+    // 매 프레임 추적 이동(dur 아주 짧음)은 가림 탐색 없이 — 연출이 직접 경로를 정한 경우
+    const free = req.free || req.dur < 0.15 || !this.hangar.group.visible;
+    const r = this.cam.solve({ ...req, free }, from, { fov, aspect: st.camera.aspect, usable: st.usableFrac }, (k, toP, toT) => Stage3D.pathPoint(from.p, from.t, toP, toT, k));
+    if (r.faded.length) this.cam.fade(r.faded);
+    if (r.fov !== undefined) {
+      this.widenedFrom = fov;
+      st.flyTo(r.pos, r.target, req.dur, r.fov);
+    } else st.flyTo(r.pos, r.target, req.dur, req.fov !== undefined ? req.fov : keep !== undefined ? keep : undefined);
+  }
+  /** 넓히기 전 화각 (넓힌 샷이 끝나면 되돌림) */
+  private widenedFrom: number | undefined;
 
   /** 기본 전체 샷 */
   overview(dur = 1.2) {
     const h = this.ship?.meta.height ?? 5;
     const portrait = this.stage.camera.aspect < 0.8;
-    this.frameOn(new THREE.Vector3(0, h * 0.5, 0), portrait ? h * 1.7 : h * 1.45, 16, 10, dur);
+    this.frameOn(new THREE.Vector3(0, h * 0.5, 0), portrait ? h * 1.7 : h * 1.45, 16, 10, dur, null);
+  }
+
+  /** 인계 취소: 팔을 놓고 부품을 숨김 상태로 되돌림 */
+  clearHandoff() {
+    const h = this.handoff;
+    if (!h) return;
+    this.handoff = null;
+    h.release();
+    if (this.ship) {
+      this.ship.hold(h.key, false);
+      this.ship.resetPart(h.key);
+    }
+  }
+
+  // ───────── 지속 환경 (발사 이후 기본 화면) ─────────
+  space: SpaceView | null = null;
+  private spaceKey = '';
+  private ambientRelease: (() => void) | null = null;
+  /** 재방문 중인 장소 (null = 현재 위치) */
+  visiting: LocationId | null = null;
+  homeFacts: (Facts & { launched: boolean }) | null = null;
+
+  /** 현재 장소 (재방문 포함) */
+  get location(): LocationInfo | null {
+    const f = this.homeFacts;
+    if (!f) return null;
+    if (this.visiting) return locationInfo(this.visiting);
+    return locationFor(f.count, f.launched);
+  }
+
+  /**
+   * 기본 화면으로: 발사 전 = 격납고, 발사 후 = 진행도에 맞는 장소.
+   * 같은 장소·같은 사실이면 다시 만들지 않는다 (새로고침·재진입 시 상태에서 그대로 복원).
+   */
+  async goHome(facts: Facts & { launched: boolean }, dur = 1.2) {
+    this.homeFacts = facts;
+    const loc = this.location;
+    if (!loc) {
+      this.visiting = null;
+      this.leaveHome();
+      this.show(this.shownUpTo);
+      this.overview(dur);
+      return;
+    }
+    const key = `${loc.id}|${facts.count}|${facts.initials.join('')}|${facts.shipName}|${facts.planetName ?? ''}`;
+    if (!this.space || this.spaceKey !== key) {
+      this.leaveHome();
+      this.show(30);
+      this.space = new SpaceView(this, loc, { count: facts.count, initials: facts.initials, shipName: facts.shipName, planetName: facts.planetName });
+      this.spaceKey = key;
+      this.ambientRelease = this.stage.ambientHold();
+      await this.space.ready;
+      if (this.disposed) return;
+    }
+    const v = this.space?.defaultView();
+    if (!v) return;
+    const c = this.stage.controls;
+    c.minDistance = v.minD;
+    c.maxDistance = v.maxD;
+    c.maxPolarAngle = v.maxPolar;
+    c.autoRotate = loc.kind !== 'surface' && !this.reduced;
+    c.autoRotateSpeed = 0.18;
+    this.frameReq({ target: v.target, distance: v.dist, az: v.az, el: v.el, dur, fov: null, free: true });
+  }
+
+  /** 지나온 장소 다시 보기 (진행도는 바뀌지 않음) — null 이면 현재 위치로 */
+  async visit(id: LocationId | null) {
+    this.visiting = id;
+    if (this.homeFacts) await this.goHome(this.homeFacts, 1.0);
+  }
+
+  /** 지속 환경 해제 → 격납고 */
+  leaveHome() {
+    if (this.space) {
+      this.space.dispose();
+      this.space = null;
+      this.spaceKey = '';
+    }
+    this.ambientRelease?.();
+    this.ambientRelease = null;
+    this.hangar.group.visible = true;
+    this.stage.scene.background = new THREE.Color('#0d0c0b');
+    this.stage.scene.fog = new THREE.Fog('#0d0c0b', 14, 34);
+    this.stage.scene.environment = this.env;
+    if (this.ship) {
+      this.ship.group.position.set(0, 0, 0);
+      this.ship.group.rotation.set(0, 0, 0);
+    }
+    const c = this.stage.controls;
+    c.minDistance = 2.2;
+    c.maxDistance = 8.2;
+    c.maxPolarAngle = Math.PI * 0.53;
+    c.autoRotate = false;
+    this.stage.camera.far = 400;
+    this.stage.camera.updateProjectionMatrix();
   }
 
   installed(key: PartKey) {
@@ -246,6 +380,10 @@ export class World {
   dispose() {
     this.disposed = true;
     this.offFrame();
+    this.cam.restore();
+    this.space?.dispose();
+    this.ambientRelease?.();
+    disposeSpaceTextures();
     this.roomLoop?.stop(0.1);
     this.gestures.dispose();
     this.haptic.dispose();
@@ -263,4 +401,16 @@ export class World {
     this.env.dispose();
     this.stage.dispose();
   }
+}
+
+/** 1D 값 노이즈 (-1..1, 부드러운 보간) */
+function vnoise(x: number) {
+  const i = Math.floor(x);
+  const f = x - i;
+  const h = (n: number) => {
+    const s = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+    return (s - Math.floor(s)) * 2 - 1;
+  };
+  const u = f * f * (3 - 2 * f);
+  return h(i) * (1 - u) + h(i + 1) * u;
 }

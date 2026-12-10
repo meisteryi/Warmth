@@ -34,6 +34,8 @@ export interface GestureEnv {
   /** CSS px 단위 화면 크기 */
   size: () => { w: number; h: number; bottom: number };
   wake: () => void;
+  /** 손가락이 화면에 닿아 있는 동안 true (해상도 조정 보류·프레임 통계용) */
+  interact?: (on: boolean) => void;
 }
 
 type P = { x: number; y: number };
@@ -107,9 +109,18 @@ class DragG extends Gesture {
   /** 저항 구간을 한 번만 거치도록 (진동 중 93% 아래로 내려가도 다시 걸리지 않게) */
   private hitched = false;
   private lastDetent = 0;
+  /** 출발점 - 결합점 (3D, 제스처 시작 시 한 번 기록) — 결합 경로는 직선이라 진행 중에도 불변 */
+  private full3: THREE.Vector3 | null = null;
+  /**
+   * 화면 매핑: 출발점(a) → 결합점(b) 을 '고정된 3D 직선'의 투영으로 계산.
+   * 예전엔 현재 부품 위치→결합점을 매 프레임 재서, 부품이 다가올수록 길이가 줄고
+   * 24px 미만이면 기본 방향(아래)으로 바뀌어 힌트·조작 방향이 반대로 뒤집혔다.
+   */
   private screenDir() {
-    const a = this.proj((this.ctx.from as () => THREE.Vector3)());
-    const b = this.proj((this.ctx.to as () => THREE.Vector3)());
+    const to = (this.ctx.to as () => THREE.Vector3)();
+    if (!this.full3) this.full3 = (this.ctx.from as () => THREE.Vector3)().clone().sub(to).divideScalar(Math.max(0.05, 1 - this.progress));
+    const a = this.proj(to.clone().add(this.full3));
+    const b = this.proj(to);
     let dx = b.x - a.x;
     let dy = b.y - a.y;
     let len = Math.hypot(dx, dy);
@@ -122,22 +133,28 @@ class DragG extends Gesture {
     const L = Math.max(140, Math.min(320, len));
     return { a, b, ux: dx / len, uy: dy / len, L };
   }
+  /** 터치 동안 고정되는 화면 매핑 (손 아래에서 방향·길이가 바뀌지 않게) */
+  private grip: { ux: number; uy: number; L: number } | null = null;
   down(p: P) {
     if (this.magnet) return;
     this.start = p;
     this.base = this.progress;
+    // 손을 뗄 때까지 화면 매핑 고정
+    const d = this.screenDir();
+    this.grip = { ux: d.ux, uy: d.uy, L: d.L };
     this.env.sound.play('clunk_light', { gain: 0.4 });
     this.env.haptic.fire('tick');
     this.loopH ??= this.env.sound.loop(this.ctx.loop ?? 'tension');
   }
   move(p: P) {
     if (!this.start || this.magnet) return;
-    const d = this.screenDir();
+    const d = this.grip ?? this.screenDir();
     const along = (p.x - this.start.x) * d.ux + (p.y - this.start.y) * d.uy;
     this.setP(clamp01(this.base + along / d.L));
   }
   up() {
     this.start = null;
+    this.grip = null;
     if (!this.magnet) this.loopH?.set({ gain: 0.0 });
   }
   private setP(k: number) {
@@ -171,7 +188,9 @@ class DragG extends Gesture {
         }
       } else if (this.hitch > 0) {
         this.hitch -= dt;
-        this.progress = 0.93 + 0.012 * Math.sin((0.16 - this.hitch) * 60) * 0.3;
+        // 결합 직전 한 번의 묵직한 저항: 살짝 밀렸다가(0.4%) 다시 들어가는 단일 곡선 (10Hz 진동 대신)
+        const u = 1 - Math.max(0, this.hitch) / 0.16;
+        this.progress = 0.93 - 0.004 * Math.sin(u * Math.PI);
       } else {
         this.progress = Math.min(1, this.progress + dt * 1.6);
         if (this.progress >= 1) {
@@ -201,7 +220,9 @@ class DragG extends Gesture {
   hint(t: number) {
     const d = this.screenDir();
     const k = ease(Math.min(1, t * 1.4));
-    return v2(d.a.x + d.ux * d.L * 0.8 * k, d.a.y + d.uy * d.L * 0.8 * k);
+    // 트랙 위 현재 진행 지점에서 남은 길이만큼 (자석 구간까지 넉넉히)
+    const s = d.L * (this.progress + Math.min(0.8, 1 - this.progress + 0.05) * k);
+    return v2(d.a.x + d.ux * s, d.a.y + d.uy * s);
   }
   draw(g: CanvasRenderingContext2D, t: number) {
     const d = this.screenDir();
@@ -358,6 +379,14 @@ class RotaryG extends Gesture {
   }
   hint(t: number) {
     const c = this.center();
+    if (this.mode === 'tune') {
+      // 현재 손잡이 각도 → 신호 최고점까지 돌린 뒤 잠시 멈춤 (고정 원호는 최고점을 지나쳐 버렸다)
+      const peak = (this.ctx.peak ?? 0.68) * this.target();
+      const a0 = -Math.PI / 2 + this.acc;
+      const a1 = -Math.PI / 2 + peak;
+      const a = a0 + (a1 - a0) * ease(Math.min(1, t * 1.6));
+      return v2(c.x + Math.cos(a) * this.radius(), c.y + Math.sin(a) * this.radius());
+    }
     const a = -Math.PI / 2 + t * Math.PI * 1.2;
     return v2(c.x + Math.cos(a) * this.radius(), c.y + Math.sin(a) * this.radius());
   }
@@ -1478,7 +1507,11 @@ class SliderG extends Gesture {
   }
   hint(t: number) {
     const G = this.geom();
-    return v2(G.x + G.len * (this.value + (1 - this.value) * ease(Math.min(1, t * 1.4)) * 0.8), G.y);
+    const k = ease(Math.min(1, t * 1.4));
+    // 왕복 단계에서 돌아오는 차례면 왼쪽 끝으로 안내 (예전엔 항상 오른쪽만 가리켜 멈춰 있었다)
+    if (this.ctx.trips && this.dir < 0) return v2(G.x + G.len * this.value * (1 - k), G.y);
+    const reach = this.ctx.trips ? 1 : 0.8;
+    return v2(G.x + G.len * (this.value + (1 - this.value) * k * reach), G.y);
   }
   draw(g: CanvasRenderingContext2D) {
     const G = this.geom();
@@ -1575,6 +1608,11 @@ export class GestureLayer {
   bottomInset = 0;
   onChange?: () => void;
 
+  /** 진행도 스무딩 상태 — 제스처가 보낸 목표값을 프레임마다 지수 보간해 3D 에 전달 */
+  private sm: { target: number; value: number; info?: { point?: THREE.Vector3; item?: number; value?: number }; real?: StepCtx['onProgress']; dirty: boolean } | null = null;
+  /** 초당 수렴 속도 (높을수록 즉각적). 손가락 떨림·불균일 이벤트 간격을 흡수할 정도만 */
+  smoothRate = 26;
+
   constructor(private host: HTMLElement, private env: Omit<GestureEnv, 'size'>) {
     this.canvas = document.createElement('canvas');
     Object.assign(this.canvas.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', pointerEvents: 'none', touchAction: 'none', zIndex: '5' });
@@ -1600,6 +1638,7 @@ export class GestureLayer {
     if (!this.current || this.auto) return;
     if (this.activePointer !== null) return; // 한 손가락만
     this.activePointer = e.pointerId;
+    this.env.interact?.(true);
     this.canvas.setPointerCapture(e.pointerId);
     e.preventDefault();
     this.current.idle = 0;
@@ -1617,13 +1656,33 @@ export class GestureLayer {
   private onUp = (e: PointerEvent) => {
     if (!this.current || e.pointerId !== this.activePointer) return;
     this.activePointer = null;
+    this.env.interact?.(false);
     this.current.pointer = null;
     this.current.up(this.pos(e));
   };
 
   run(step: { kind: GestureStep['kind'] } & GestureStep, ctx: StepCtx): Promise<'done' | 'skipped'> {
     this.cancel();
-    this.current = createGesture(step, ctx, this.fullEnv());
+    // 진행도 스무딩: 손가락 입력은 이벤트 간격이 고르지 않고 미세 떨림이 있어, 그대로 3D 에 쓰면 부품이 떨린다.
+    // 제스처는 목표값만 기록하고, frame() 에서 프레임 시간 기반 지수 보간으로 한 번만 3D 에 쓴다.
+    const real = ctx.onProgress;
+    const sm = { target: 0, value: 0, info: undefined as { point?: THREE.Vector3; item?: number; value?: number } | undefined, real, dirty: false };
+    this.sm = real ? sm : null;
+    const wrapped: StepCtx = real
+      ? {
+          ...ctx,
+          onProgress: (k, info) => {
+            // 항목(볼트·스위치 등) 이 바뀌면 이전 항목 값을 정확히 마무리하고 넘어간다
+            if (info?.item !== undefined && sm.info?.item !== undefined && info.item !== sm.info.item) this.flush();
+            sm.target = k;
+            sm.info = info;
+            sm.dirty = true;
+            // 완료(1) 나 건너뛰기는 즉시 정확한 값으로
+            if (k >= 1 || this.auto) this.flush();
+          },
+        }
+      : ctx;
+    this.current = createGesture(step, wrapped, this.fullEnv());
     this.label = step.label;
     this.canvas.style.pointerEvents = 'auto';
     this.onChange?.();
@@ -1646,7 +1705,19 @@ export class GestureLayer {
     }
   }
 
+  /** 스무딩 중인 진행도를 목표값으로 즉시 확정 */
+  private flush() {
+    const sm = this.sm;
+    if (!sm || !sm.dirty) return;
+    sm.value = sm.target;
+    sm.dirty = false;
+    sm.real?.(sm.value, sm.info);
+  }
+
   private end(r: 'done' | 'skipped') {
+    this.flush();
+    this.sm = null;
+    if (this.activePointer !== null) this.env.interact?.(false);
     this.current?.dispose();
     this.current = null;
     this.activePointer = null;
@@ -1680,6 +1751,17 @@ export class GestureLayer {
     if (this.auto) cur.autoStep(dt);
     else cur.tick(dt);
     cur.idle += rawDt;
+    // 진행도 스무딩 적용 (프레임 시간 독립: 1 - e^(-rate·dt))
+    const sm = this.sm;
+    if (sm && sm.dirty) {
+      const d = sm.target - sm.value;
+      if (Math.abs(d) < 0.0008 || cur.done) {
+        this.flush();
+      } else {
+        sm.value += d * (1 - Math.exp(-this.smoothRate * Math.max(rawDt, 1 / 240)));
+        sm.real?.(sm.value, sm.info);
+      }
+    }
     this.clear();
     const g = this.g;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);

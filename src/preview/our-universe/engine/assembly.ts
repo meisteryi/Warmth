@@ -15,7 +15,8 @@ import type { World } from './world';
 import type { StepCtx } from './gestures';
 import { Bead } from './effects';
 import type { HapticId, SoundId } from './feedback';
-import type { Crate } from './hangar';
+import { ORDER } from './core';
+import { buildCase, Hoist, loadCaseKit, type CaseLabel } from './case';
 
 class Cancelled extends Error {}
 
@@ -48,9 +49,27 @@ export class Director {
   private tempDispose: (() => void)[] = [];
   private loops: { stop: (f?: number) => void }[] = [];
   running = false;
+  /** 카메라가 반드시 보여 줘야 하는 대상 (부품 경계 상자 + 결합 지점) */
+  subject: THREE.Box3 | null = null;
+  /** 언박싱 → 조립으로 부품을 넘기는 중 (정리 시 로봇팔을 놓지 않는다) */
+  private handingOff = false;
+  private releaseDirect: (() => void) | null = null;
 
   constructor(private w: World, private hooks: DirectorHooks = {}) {
-    this.offFrame = w.stage.onFrame((dt) => this.tick(dt));
+    this.offFrame = w.stage.onFrame((dt) => this.tick(dt), ORDER.DIRECT);
+  }
+
+  /** 연출 시작 공통: 상태 초기화 + 궤도 조작 잠금 + 연속 가림 감시 */
+  private begin(auto?: boolean) {
+    this.cancelled = false;
+    this.skipping = false;
+    this.setAuto(!!auto);
+    this.running = true;
+    this.subject = null;
+    this.handingOff = false;
+    this.release = this.w.stage.hold();
+    this.releaseDirect = this.w.stage.direct();
+    this.w.guard = true;
   }
 
   // ───────────── 스케줄러 ─────────────
@@ -140,9 +159,9 @@ export class Director {
   caption(title: string | null, sub?: string) {
     if (!this.skipping) this.hooks.caption?.(title, sub);
   }
-  cam(target: THREE.Vector3, dist: number, az: number, el: number, dur = 1.2, fov?: number) {
+  cam(target: THREE.Vector3, dist: number, az: number, el: number, dur = 1.2, fov?: number | null, subject?: THREE.Box3 | null) {
     if (this.skipping) return;
-    this.w.frameOn(target, dist, az, el, dur, fov);
+    this.w.frameOn(target, dist, az, el, dur, fov, subject === undefined ? this.subject : subject);
   }
   async slowmo(scale: number, dur: number) {
     if (this.skipping || this.w.reduced) return;
@@ -186,6 +205,13 @@ export class Director {
     this.w.sound.rate = 1;
     this.release?.();
     this.release = null;
+    this.releaseDirect?.();
+    this.releaseDirect = null;
+    this.w.guard = false;
+    this.w.cam.restore();
+    this.subject = null;
+    if (!this.handingOff) this.w.clearHandoff();
+    this.handingOff = false;
   }
 
   // ───────────── 기하 도우미 ─────────────
@@ -204,6 +230,9 @@ export class Director {
     const p = this.part(key);
     const off = p.node.position.clone().sub(p.homePos);
     const b = new THREE.Box3();
+    // 방금 옮긴 노드의 월드 행렬부터 갱신 — expandByObject 는 메시 자신만 갱신해서
+    // 직전 위치 기준으로 재고 offset 을 빼 홈 상자가 바닥 아래로 내려가던 원인
+    p.node.updateWorldMatrix(true, true);
     for (const m of p.meshes) b.expandByObject(m);
     return b.translate(off.negate());
   }
@@ -234,11 +263,34 @@ export class Director {
     return out;
   }
 
+  /** 작업대 바닥 윗면 높이 (월드 — 작업대가 오르내릴 수 있어 매번 잰다) */
+  private deck() {
+    let y = -0.3;
+    this.w.hangar.platform?.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh && /__floor$/.test(o.name)) y = new THREE.Box3().setFromObject(o).max.y;
+    });
+    return y;
+  }
+  /**
+   * 출발점까지 거리 (결합 방향).
+   * 아래에서 올라오는 부품(하부 외피·착륙 다리·주엔진)은 직선 출발점이 작업대 바닥 아래로 내려가
+   * 바닥을 뚫고 올라왔다 → 바닥 위에 놓인 위치에서 들어 올리도록 거리를 제한한다.
+   */
+  travel(key: PartKey, extra = 0.9) {
+    const p = this.part(key);
+    let s = p.dist + extra;
+    if (p.approach.y < -0.05) {
+      const room = (this.box(key).min.y - (this.deck() + 0.03)) / -p.approach.y;
+      if (s > room) s = Math.max(0.12, room);
+    }
+    return s;
+  }
+
   /** 부품을 결합 방향 바깥(출발점) ↔ 홈 사이에서 움직이는 도구 */
   mover(key: PartKey, extra = 0.9, endOffset?: THREE.Vector3) {
     const p = this.part(key);
     const end = p.homePos.clone().add(endOffset ?? new THREE.Vector3());
-    const start = end.clone().addScaledVector(p.approach, p.dist + extra);
+    const start = end.clone().addScaledVector(p.approach, this.travel(key, extra));
     const set = (k: number) => {
       p.node.position.lerpVectors(start, end, k);
     };
@@ -316,17 +368,21 @@ export class Director {
   }
 
   /** 로봇팔이 부품을 잡고 따라가게 하는 매 프레임 갱신 */
-  armFollow(key: PartKey, on = true) {
+  armFollow(key: PartKey, on = true, centerOf?: () => THREE.Vector3) {
     const ship = this.ship;
     const p = this.part(key);
-    const c = ship.partCenter(key);
+    const c = centerOf ? centerOf().clone() : ship.partCenter(key);
     const arm = this.armFor(c.x === 0 ? new THREE.Vector3(p.approach.x || 0.01, 0, 0) : c);
     if (!arm) return () => undefined;
     arm.setGrip(1);
+    // 잡은 뒤에는 관절을 목표에 강체로 붙여 집게가 부품 뒤로 처지지 않게 (hangar.RobotArm.track)
+    arm.track(true);
+    const cc = new THREE.Vector3();
+    const base = arm.root.getWorldPosition(new THREE.Vector3());
     const fn = () => {
       if (!on) return;
-      const cc = ship.partCenter(key);
-      const base = arm.root.getWorldPosition(new THREE.Vector3());
+      if (centerOf) cc.copy(centerOf());
+      else ship.partCenter(key, cc);
       const toward = base.clone().sub(cc).setY(0).normalize();
       const grip = cc.clone().addScaledVector(toward, Math.min(p.radius * 0.55, 0.9));
       grip.y = Math.min(grip.y, 2.9);
@@ -334,9 +390,13 @@ export class Director {
     };
     fn();
     if (this.skipping) arm.snap();
-    const off = this.w.stage.onFrame(fn);
-    return () => {
+    // 부품 위치(입력·연출)가 확정된 뒤, 관절 시뮬레이션 전에 목표 갱신
+    const off = this.w.stage.onFrame(fn, ORDER.FOLLOW);
+    /** keep = 추종만 멈추고 계속 잡고 있기 (다음 추종이 이어받을 때) */
+    return (keep = false) => {
       off();
+      if (keep) return;
+      arm.track(false);
       arm.setGrip(0);
       arm.rest();
     };
@@ -384,18 +444,35 @@ export class Director {
     const p = this.part(key);
     ship.hold(key, true);
     const mv = this.mover(key, opt.extra ?? 0.9, opt.endOffset);
+    // 언박싱에서 넘겨받은 부품: 넘겨받은 자세에서 이 단계의 출발점까지 부드럽게 (순간이동 없음)
+    const ho = this.w.handoff?.key === key ? this.w.handoff : null;
+    let stopHandArm: ((keep?: boolean) => void) | null = null;
+    if (ho) {
+      this.w.handoff = null;
+      ho.release(true);
+      // 잡고 있던 팔이 실제 부품을 따라가며 이 단계의 출발점으로 옮긴다
+      stopHandArm = opt.arm === false ? (ho.release(), null) : this.armFollow(key);
+      const from = ho.node.clone();
+      if (from.distanceTo(mv.start) > 0.005) await this.tween(0.6, (k) => p.node.position.lerpVectors(from, mv.start, k));
+    }
     mv.set(0);
     const gh = this.ghost(key);
     const home = ship.partCenter(key).sub(p.node.position).add(p.homePos);
+    // 카메라 피사체 = 출발점의 부품 + 결합 위치 (둘 다 화면 안에)
+    const bHome = this.box(key);
+    this.subject = bHome.clone().union(bHome.clone().translate(mv.start.clone().sub(mv.end)));
     // 카메라: 결합 방향이 잘 보이는 쪽
     const a = p.approach;
     let az = opt.az ?? (Math.abs(a.x) + Math.abs(a.z) > 0.3 ? THREE.MathUtils.radToDeg(Math.atan2(a.x, a.z)) * 0.65 : 24);
     if (opt.az === undefined && Math.abs(az) > 120) az = Math.sign(az) * 120;
     const el = opt.el ?? (a.y > 0.5 ? 26 : a.y < -0.5 ? 4 : 12);
     const d = opt.dist ?? Math.max(2.6, p.radius * 3.0 + 0.8);
-    this.cam(home.clone().addScaledVector(a, (p.dist + 0.9) * 0.35), d, az, el, 1.4);
+    this.cam(home.clone().add(mv.start.clone().sub(mv.end).multiplyScalar(0.35)), d, az, el, 1.4);
     this.workLight(home);
-    const stopArm = opt.arm === false ? () => undefined : this.armFollow(key);
+    const stopArm0 = opt.arm === false ? () => undefined : this.armFollow(key);
+    // 인계받은 팔과 같은 팔이면 armFollow 가 이어받는다 — 이전 추종만 해제 (팔은 놓지 않음)
+    if (stopHandArm) stopHandArm(true);
+    const stopArm = stopArm0;
     this.sfx('servo', { gain: 0.6 });
     await this.wait(0.6);
     await this.step(stage, opt.stepIndex ?? 0, {
@@ -430,14 +507,12 @@ export class Director {
   /** 단계 n 조립을 처음부터 실행 (재생/자동/건너뛰기 공용) */
   async runStage(n: number, opts: { auto?: boolean } = {}): Promise<'done' | 'cancelled'> {
     if (this.running) this.cancel();
-    this.cancelled = false;
-    this.skipping = false;
-    this.setAuto(!!opts.auto);
-    this.running = true;
-    this.release = this.w.stage.hold();
+    this.begin(opts.auto);
     try {
       await this.w.ensureChunksFor(n);
       this.w.show(n - 1);
+      const pk = stageDef(n).partKey;
+      if (pk && this.w.ship?.parts.has(pk)) this.subject = this.box(pk);
       this.hooks.onPhase?.('intro');
       const fn = SCRIPTS[n];
       await fn(this, n);
@@ -454,105 +529,244 @@ export class Director {
     }
   }
 
-  /** 언박싱: 상자 도착 → 잠금 해제 → 뚜껑 → 부품 공개(360°) → 장착 위치 홀로그램 */
+  /** 부품 복제본: 경계 상자 중심이 원점인 holder (실제 크기, 홈 자세) */
+  private partHolder(key: PartKey) {
+    const p = this.part(key);
+    const show = p.node.clone(true);
+    show.visible = true;
+    // 숨은 부품 노드는 보이게 하되, 불꽃 같은 효과(fx)는 상자 안에서 켜지면 안 된다
+    show.traverse((o) => (o.visible = !o.userData.fx));
+    const box = this.box(key);
+    const size = box.getSize(new THREE.Vector3());
+    const center = box.getCenter(new THREE.Vector3());
+    show.position.copy(center).sub(p.homePos).multiplyScalar(-1);
+    const holder = new THREE.Group();
+    holder.name = `holder_${key}`;
+    holder.add(show);
+    // holder 로컬 경계 상자 (호이스트 슬링 고정점)
+    const local = new THREE.Box3(size.clone().multiplyScalar(-0.5), size.clone().multiplyScalar(0.5));
+    return { p, holder, show, size, center, local };
+  }
+
+  private caseLabel(n: number): CaseLabel {
+    const def = stageDef(n);
+    const c = this.w.ship?.custom;
+    return { no: `P${String(n).padStart(2, '0')}`, name: def.title, ship: c?.shipName || '온기호', initials: (c?.initials as [string, string]) ?? ['J', 'H'] };
+  }
+
+  private async newCase(n: number, size: THREE.Vector3) {
+    const kit = await loadCaseKit(this.w.quality, this.w.timing);
+    const c = buildCase(kit, size, this.w.mats, this.caseLabel(n), this.w.stage.tier === 'high');
+    this.w.lastCase = c;
+    this.tempDispose.push(() => {
+      c.dispose();
+      if (this.w.lastCase === c) this.w.lastCase = null;
+    });
+    return c;
+  }
+
+  /**
+   * 처음 화면에 나오는 객체(케이스·호이스트·아직 그려진 적 없는 부품 표시본)를 미리 컴파일하고 텍스처를 올린다.
+   * 안 하면 등장 몇 프레임 뒤 셰이더 컴파일·텍스처 업로드로 180ms 끊김이 생겼다. 숨은 객체도 포함, 최대 1.2초만 기다림.
+   */
+  private async precompile(obj: THREE.Object3D) {
+    const r = this.w.stage.renderer as THREE.WebGLRenderer;
+    const hidden: THREE.Object3D[] = [];
+    obj.traverse((o) => {
+      if (!o.visible && !o.userData.fx) {
+        hidden.push(o);
+        o.visible = true;
+      }
+      const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+      for (const mm of m ? (Array.isArray(m) ? m : [m]) : []) {
+        for (const v of Object.values(mm as unknown as Record<string, unknown>)) if (v instanceof THREE.Texture) r.initTexture(v);
+      }
+    });
+    if (r.compileAsync) await Promise.race([r.compileAsync(obj, this.w.stage.camera, this.w.stage.scene).catch(() => undefined), new Promise((res) => setTimeout(res, 1200))]);
+    for (const o of hidden) o.visible = false;
+  }
+
+  /** 호이스트 (붙이기 전까지 숨김 — 미리 컴파일) */
+  private async newHoist() {
+    const h = new Hoist(this.w.mats);
+    await this.precompile(h.group);
+    this.w.stage.scene.add(h.group);
+    const off = this.w.stage.onFrame(() => h.sync(), ORDER.FOLLOW);
+    this.tempDispose.push(() => {
+      off();
+      h.dispose();
+    });
+    return h;
+  }
+
+  /** 우주선을 피해 돌아가는 운반 경로 (원통 좌표로 우회) */
+  private carryPath(from: THREE.Vector3, to: THREE.Vector3, clear: number) {
+    const ship = this.ship;
+    const R = ship.meta.radius + clear;
+    const top = Math.max(from.y, to.y, 0.6) + 0.25;
+    const a0 = Math.atan2(from.x, from.z);
+    const a1 = Math.atan2(to.x, to.z);
+    let da = a1 - a0;
+    while (da > Math.PI) da -= Math.PI * 2;
+    while (da < -Math.PI) da += Math.PI * 2;
+    const r0 = Math.max(R, Math.hypot(from.x, from.z));
+    const r1 = Math.max(R, Math.hypot(to.x, to.z));
+    const pts = [from.clone(), from.clone().setY(top)];
+    for (let i = 1; i <= 3; i++) {
+      const k = i / 4;
+      const a = a0 + da * k;
+      const r = r0 + (r1 - r0) * k;
+      pts.push(new THREE.Vector3(Math.sin(a) * r, top, Math.cos(a) * r));
+    }
+    pts.push(to.clone().setY(Math.max(to.y, top - 0.1)), to.clone());
+    return new THREE.CatmullRomCurve3(pts, false, 'centripetal', 0.5);
+  }
+
+  /** 언박싱: 케이스 도착(호이스트) → 잠금쇠 → 뚜껑 → 실제 부품을 꺼내 → 조립 시작 위치로 운반 → 로봇팔에 인계 */
   async runUnbox(n: number, opts: { auto?: boolean; onReveal?: () => void } = {}): Promise<'done' | 'cancelled'> {
     if (this.running) this.cancel();
-    this.cancelled = false;
-    this.skipping = false;
-    this.setAuto(!!opts.auto);
-    this.running = true;
-    this.release = this.w.stage.hold();
+    this.begin(opts.auto);
     const def = stageDef(n);
-    let crate: Crate | null = null;
     try {
       await this.w.ensureChunksFor(n);
+      this.w.clearHandoff();
       this.w.show(n - 1);
-      crate = this.w.hangar.newCrate();
-      if (!crate) return 'done';
-      const c = crate;
-      const s = def.crate === 'l' ? 1.25 : def.crate === 'm' ? 1 : 0.8;
-      c.root.scale.setScalar(s);
-      const spot = new THREE.Vector3(0, 0, 2.6);
-      this.w.stage.scene.add(c.root);
-      this.track(c.root);
-      c.setOpen(0, 0);
-      this.cam(spot.clone().setY(0.6), 3.4, 18, 22, 1.2);
-      // 1) 천장에서 케이블로 내려와 착지
+      const ph = def.partKey ? this.partHolder(def.partKey) : null;
+      const size = ph ? ph.size : new THREE.Vector3(0.5, 0.18, 0.36);
+      const c = await this.newCase(n, size);
+      const hoist = await this.newHoist();
+      this.check();
+      const spot = new THREE.Vector3(0, 0, Math.max(2.75, 2.25 + c.outer.z / 2));
+      const scene = this.w.stage.scene;
+      c.setLid(0);
+      c.latches.forEach((_, i) => c.setLatch(i, 0));
+      // 부품을 포장 자세로 케이스 안에 (케이스의 자식 → 함께 내려온다)
+      if (ph) {
+        ph.holder.position.copy(c.seat);
+        ph.holder.quaternion.copy(c.packQuat);
+        c.cargo.add(ph.holder);
+      }
+      await this.precompile(c.root);
+      this.check();
+      c.root.position.set(spot.x, 3.4, spot.z); // 호이스트 출발 높이에서 등장 (원점에 한 프레임 보이지 않게)
+      scene.add(c.root);
+      const caseBox = new THREE.Box3(new THREE.Vector3(-c.outer.x / 2, 0, -c.outer.z / 2), new THREE.Vector3(c.outer.x / 2, c.outer.y, c.outer.z / 2));
+      const subjectCase = () => caseBox.clone().translate(c.root.position);
+      // 착지 지점 기준 (호이스트 출발 높이 3.4m 에서 재면 대상과 2.8m 떨어져 맞춤 계산이 꺼졌다)
+      this.subject = caseBox.clone().translate(spot);
+      this.cam(spot.clone().setY(0.6), 3.0 + c.outer.x * 0.6, 18, 22, 1.2);
+      // 1) 천장 호이스트로 내려와 착지
+      hoist.attach(c.root, caseBox);
       this.sfx('servo_long', { gain: 0.6 });
-      await this.tween(1.4, (k) => c.root.position.set(spot.x, 3.2 * (1 - k), spot.z), (x) => 1 - Math.pow(1 - x, 2.4));
-      this.sfx('thunk', { gain: 0.8 });
-      this.hap('lock');
-      this.w.fx.smoke.billow(spot, 0.6, 6, 0.25, 0.1);
-      await this.wait(0.3);
-      // 2) 잠금쇠 4개 — 탭하면 하나씩 풀림 (자동 시 순차)
-      const latchK = [0, 0, 0, 0];
-      const latchPts = () => c.latches.map((l) => l.node.getWorldPosition(new THREE.Vector3()));
+      await this.tween(1.8, (k) => c.root.position.set(spot.x, 3.4 * (1 - k), spot.z), (x) => 1 - Math.pow(1 - x, 2.2));
+      this.sfx('thunk', { gain: 0.9 });
+      this.hap('heavy_lock');
+      this.shake(0.25);
+      this.w.fx.smoke.billow(spot, 0.6 + c.outer.x * 0.3, 8, 0.25, 0.1);
+      await this.tween(0.6, (k) => (hoist.slack = 1 - k));
+      hoist.detach();
+      void this.tween(1.0, (k) => hoist.hangAt(new THREE.Vector3(spot.x, c.outer.y + 0.5 + k * 4, spot.z)));
+      // 2) 잠금쇠 — 탭하면 하나씩 풀림 (자동 시 순차)
+      const latchK = c.latches.map(() => 0);
       await this.stepCustom(
-        { kind: 'tap', label: '잠금쇠를 눌러 상자를 여세요', n: Math.min(4, c.latches.length) },
+        { kind: 'tap', label: '잠금쇠를 눌러 케이스를 여세요', n: c.latches.length },
         {
-          points: latchPts,
+          points: () => c.latches.map((l) => l.world()),
           onItem: (i) => {
             this.sfx('latch', { pitch: 1 + i * 0.05 });
             this.hap('snap');
-            void this.tween(0.25, (k) => {
+            void this.tween(0.22, (k) => {
               latchK[i] = k;
-              c.latches.forEach((l, j) => l.node.quaternion.copy(l.rest).multiply(new THREE.Quaternion().setFromAxisAngle(l.axis, l.open * latchK[j])));
+              c.setLatch(i, k);
             });
           },
         },
       );
       this.sfx('crate_unlock');
       this.sfx('pneumatic', { delay: 0.1 });
-      this.w.fx.puffs.jet(spot.clone().setY(0.5 * s), UP, 8, 0.6, 0.06);
+      this.w.fx.puffs.jet(spot.clone().setY(c.bodyH), UP, 8, 0.6, 0.06);
       // 3) 뚜껑 열림 + 안쪽에서 따뜻한 빛
       this.sfx('lid_creak');
       const glow = new THREE.PointLight('#ffd7a8', 0, 3, 2);
-      glow.position.copy(spot).setY(0.55 * s);
-      this.w.stage.scene.add(glow);
+      glow.position.copy(spot).setY(c.bodyH + 0.3);
+      scene.add(glow);
       this.track(glow, () => glow.dispose());
       await this.tween(1.1, (k) => {
-        c.setOpen(k, 1);
+        c.setLid(k);
         glow.intensity = k * 6;
       });
       this.sfx('clunk_light');
-      // 4) 부품 공개: 복제본이 떠올라 360° 회전
-      const ship = this.ship;
-      if (def.partKey) {
-        const p = this.part(def.partKey);
-        const show = p.node.clone(true);
-        show.visible = true;
-        show.traverse((o) => (o.visible = true));
-        const box = this.box(def.partKey);
-        const size = box.getSize(new THREE.Vector3());
-        const sc = Math.min(1, 1.1 / Math.max(size.x, size.y, size.z));
-        const centerLocal = box.getCenter(new THREE.Vector3()).sub(p.homePos);
-        const pivot = new THREE.Group();
-        pivot.position.copy(spot).setY(0.7 * s);
-        show.position.copy(centerLocal).multiplyScalar(-1);
-        const holder = new THREE.Group();
-        holder.scale.setScalar(sc);
-        holder.add(show);
-        pivot.add(holder);
-        this.w.stage.scene.add(pivot);
-        this.track(pivot);
-        this.cam(pivot.position.clone().add(new THREE.Vector3(0, 0.55, 0)), 2.6, 14, 10, 1.3);
-        this.sfx('whoosh', { gain: 0.6 });
+      if (ph && def.partKey) {
+        const p = ph.p;
+        const ship = this.ship;
+        // 4) 호이스트가 다시 내려와 실제 부품을 건다
+        const seatW = c.root.localToWorld(c.seat.clone());
+        await this.tween(0.9, (k) => hoist.hangAt(new THREE.Vector3(seatW.x, 4.5 - k * (4.5 - (seatW.y + ph.size.y / 2 + 0.45)), seatW.z)), easeOut);
+        // 부품을 케이스 → 운반대(월드 축 정렬)로 (월드 변환 보존 = 위치 튐 없음). 부품은 운반대 안에서만 회전
+        const carrier = new THREE.Group();
+        carrier.position.copy(seatW);
+        scene.add(carrier);
+        this.track(carrier);
+        carrier.attach(ph.holder);
+        hoist.attach(carrier, aabbBox(ph.size, c.packQuat));
+        hoist.slack = 0;
+        await this.tween(0.4, (k) => (hoist.slack = k));
+        this.sfx('clamp', { gain: 0.6 });
         opts.onReveal?.();
-        await this.tween(1.4, (k) => {
-          pivot.position.y = 0.4 * s + k * 1.0;
-          holder.scale.setScalar(sc * (0.6 + 0.4 * k));
-        }, easeOut);
-        this.sfx('hum_on', { gain: 0.5 });
-        await this.tween(3.2, (k) => (pivot.rotation.y = k * Math.PI * 2), smooth);
-        // 5) 장착 위치 홀로그램: 우주선 쪽에서 해당 위치가 빛난다
+        // 5) 들어 올리며 포장 자세 → 장착 자세로 회전, 한 바퀴 둘러보기
+        const lift0 = carrier.position.clone();
+        const liftTo = lift0.clone().setY(c.outer.y + ph.size.length() * 0.5 + 0.5);
+        const q0 = ph.holder.quaternion.clone();
+        const qHome = new THREE.Quaternion();
+        this.subject = new THREE.Box3().setFromCenterAndSize(liftTo, new THREE.Vector3().setScalar(ph.size.length()));
+        this.cam(liftTo.clone(), 2.2 + ph.size.length() * 1.1, 14, 10, 1.3);
+        this.sfx('servo', { gain: 0.6 });
+        this.sfx('whoosh', { gain: 0.5, delay: 0.3 });
+        const spinQ = new THREE.Quaternion();
+        await this.tween(2.8, (k) => {
+          carrier.position.lerpVectors(lift0, liftTo, easeOut(Math.min(1, k * 1.6)));
+          spinQ.setFromAxisAngle(UP, smooth(k) * Math.PI * 2);
+          ph.holder.quaternion.copy(q0).slerp(qHome, smooth(Math.min(1, k * 1.3))).premultiply(spinQ);
+        });
+        ph.holder.quaternion.identity();
+        this.sfx('hum_on', { gain: 0.4 });
+        // 6) 케이스는 바닥 컨베이어로 빠지고, 부품은 우주선을 돌아 조립 시작 위치로
+        void this.tween(0.8, (k) => c.setLid(1 - k)).then(() => this.tween(2.2, (k) => (c.root.position.x = spot.x + k * 5.5), (x) => x * x));
+        const extra = 0.9;
+        const s0 = this.travel(def.partKey, extra);
+        const startNode = p.homePos.clone().addScaledVector(p.approach, s0);
+        const startCenter = ph.center.clone().addScaledVector(p.approach, s0);
+        const path = this.carryPath(liftTo, startCenter, ph.size.length() * 0.5 + 0.35);
         const gh = this.ghost(def.partKey);
-        this.overviewOf(def.partKey);
-        await this.tween(1.6, (k) => gh.fade(1 - k * 0.0001));
-        this.sfx('beep_soft');
-        await this.wait(this.auto ? 1.0 : 0.8);
-        void ship;
+        const home = ship.partCenter(def.partKey).sub(p.node.position).add(p.homePos);
+        this.subject = new THREE.Box3().setFromCenterAndSize(home, ph.size).union(new THREE.Box3().setFromCenterAndSize(startCenter, ph.size));
+        this.cam(home.clone().lerp(startCenter, 0.5), 3.0, 24, 14, 2.0);
+        this.sfx('servo_long', { gain: 0.5 });
+        await this.tween(3.0, (k) => {
+          path.getPointAt(k, carrier.position);
+          gh.fade(0);
+        });
+        carrier.position.copy(startCenter);
+        // 7) 로봇팔이 받아 잡고 → 호이스트 해제 → 실제 부품으로 인계
+        const stopArm = this.armFollow(def.partKey, true, () => carrier.position);
+        await this.wait(0.9);
+        this.sfx('clamp');
+        this.hap('snap');
+        await this.tween(0.5, (k) => (hoist.slack = 1 - k));
+        hoist.detach();
+        void this.tween(1.2, (k) => hoist.hangAt(startCenter.clone().setY(startCenter.y + ph.size.y / 2 + 0.45 + k * 5)));
+        // 같은 프레임에 복제본 → 실제 부품 교체 (같은 월드 자세)
+        // hold 이후에 자세를 정한다 — hold 전에는 ship.update 가 매 프레임 홈 위치로 되돌려
+        // 인계 순간 실제 부품이 1.8m 떨어진 결합 위치에 '설치된 채' 나타났다
+        ship.hold(def.partKey, true);
+        p.node.position.copy(startNode);
+        p.node.quaternion.copy(p.homeQuat);
+        p.node.updateMatrixWorld(true);
+        carrier.visible = false;
+        this.w.handoff = { key: def.partKey, node: startNode.clone(), release: stopArm };
+        this.handingOff = true;
+        await this.wait(0.6);
       } else {
-        // 부품이 아닌 단계: 설계 문서·승인서 등이 상자 안에서 빛남
         this.sfx('hum_on', { gain: 0.6 });
         await this.wait(1.4);
       }
@@ -568,53 +782,54 @@ export class Director {
   }
 
   /**
-   * 작성자 쪽 연출: 일기를 봉인하면 부품이 만들어져 상자에 포장되어 떠난다.
-   * 홀로그램 스캔으로 형태가 그려짐 → 금속으로 굳음 → 상자에 담김 → 뚜껑·잠금쇠 → 배송 리프트
+   * 작성자 쪽 연출: 일기를 봉인하면 부품이 만들어져 케이스에 포장되어 떠난다.
+   * 홀로그램 스캔(실제 크기) → 금속으로 굳음 → 호이스트로 케이스에 넣기 → 폼에 안착 → 뚜껑·잠금쇠 순차 잠금 → 케이스째 리프트
    */
   async runCraft(n: number, opts: { auto?: boolean } = {}): Promise<'done' | 'cancelled'> {
     if (this.running) this.cancel();
-    this.cancelled = false;
-    this.skipping = false;
-    this.setAuto(!!opts.auto);
-    this.running = true;
-    this.release = this.w.stage.hold();
+    this.begin(opts.auto);
     const def = stageDef(n);
     try {
       await this.w.ensureChunksFor(n);
-      const crate = this.w.hangar.newCrate();
-      if (!crate) return 'done';
-      const s = def.crate === 'l' ? 1.25 : def.crate === 'm' ? 1 : 0.8;
-      const spot = new THREE.Vector3(1.9, 0, 2.2);
-      crate.root.scale.setScalar(s);
-      crate.root.position.copy(spot);
-      crate.setOpen(1, 1);
-      this.w.stage.scene.add(crate.root);
-      this.track(crate.root);
-      const pedestal = spot.clone().add(new THREE.Vector3(-1.2, 0, 0.2));
-      this.cam(pedestal.clone().setY(0.8), 3.2, 20, 16, 1.2);
+      this.w.clearHandoff();
+      this.w.show(Math.max(0, n - 1));
+      const ph = def.partKey ? this.partHolder(def.partKey) : null;
+      const size = ph ? ph.size : new THREE.Vector3(0.5, 0.18, 0.36);
+      const c = await this.newCase(n, size);
+      const hoist = await this.newHoist();
+      this.check();
+      const scene = this.w.stage.scene;
+      const C = new THREE.Vector3(-0.5, 0, Math.max(2.9, 2.3 + c.outer.z / 2));
+      c.root.position.copy(C);
+      c.setLid(1);
+      c.latches.forEach((_, i) => c.setLatch(i, 1));
+      await this.precompile(c.root);
+      this.check();
+      scene.add(c.root);
+      const caseBox = new THREE.Box3(new THREE.Vector3(-c.outer.x / 2, 0, -c.outer.z / 2), new THREE.Vector3(c.outer.x / 2, c.outer.y, c.outer.z / 2));
+      const psz = ph ? ph.size : size;
+      const P = new THREE.Vector3(C.x + c.outer.x / 2 + 0.8 + Math.max(psz.x, psz.z) / 2, 0, C.z + 0.2);
+      const pedY = Math.max(0.75, psz.y / 2 + 0.35);
+      // 스캔 단계의 주인공은 받침대 위 부품 — 케이스까지 한 화면에 넣으면 대형(착륙 장치) 기준 5.9m 폭이라
+      // 격납고 안 어디서도 담을 수 없었다. 작은 부품은 케이스가 옆에 함께 보이도록 합친다.
+      const pedBox = new THREE.Box3().setFromCenterAndSize(P.clone().setY(pedY), psz);
+      const both = pedBox.clone().union(caseBox.clone().translate(C));
+      const wide = both.getSize(new THREE.Vector3()).x > 3.2;
+      this.subject = wide ? pedBox : both;
+      this.cam(wide ? P.clone().setY(pedY) : P.clone().lerp(C, 0.35).setY(0.8), 3.2, 20, 16, 1.2);
       this.caption(def.title, '봉인한 일기가 부품이 되는 중');
-      if (def.partKey) {
-        const p = this.part(def.partKey);
-        const box = this.box(def.partKey);
-        const size = box.getSize(new THREE.Vector3());
-        const sc = Math.min(1, 1.0 / Math.max(size.x, size.y, size.z));
-        const show = p.node.clone(true);
-        show.traverse((o) => (o.visible = true));
-        show.position.copy(box.getCenter(new THREE.Vector3()).sub(p.homePos)).multiplyScalar(-1);
-        const holder = new THREE.Group();
-        holder.scale.setScalar(sc);
-        holder.add(show);
-        const pivot = new THREE.Group();
-        pivot.position.copy(pedestal).setY(0.75);
-        pivot.add(holder);
-        this.w.stage.scene.add(pivot);
-        this.track(pivot);
-        // 홀로그램 스캔: 복제본 재질을 홀로그램으로 → 위로 그려짐
+      if (ph) {
+        ph.holder.position.copy(P).setY(pedY);
+        await this.precompile(ph.holder);
+        this.check();
+        scene.add(ph.holder);
+        this.track(ph.holder);
+        // 홀로그램 스캔: 복제본 재질을 홀로그램으로 → 아래에서 위로 그려짐 (실제 크기)
         const holo = this.w.mats.hologram.clone();
         holo.uniforms.uTime = this.w.mats.uniforms.uTime;
-        holo.uniforms.uH.value = 1.4;
+        holo.uniforms.uH.value = pedY + psz.y / 2 + 0.1;
         const orig = new Map<THREE.Mesh, THREE.Material>();
-        show.traverse((o) => {
+        ph.show.traverse((o) => {
           const m = o as THREE.Mesh;
           if (m.isMesh) {
             orig.set(m, m.material as THREE.Material);
@@ -626,7 +841,7 @@ export class Director {
         const scan = this.loop('charge');
         await this.tween(2.2, (k) => {
           holo.uniforms.uReveal.value = k * 1.1;
-          pivot.rotation.y = k * Math.PI;
+          ph.holder.rotation.y = k * Math.PI;
           scan.set({ gain: 0.05, pitch: 0.6 + k });
         }, smooth);
         scan.stop();
@@ -634,38 +849,72 @@ export class Director {
         this.sfx('weld');
         this.sfx('thunk', { delay: 0.25 });
         this.hap('heavy_lock');
-        this.w.fx.sparks.burst(pivot.position, 22, 1.6);
+        this.w.fx.sparks.burst(ph.holder.position, 22, 1.6);
         for (const [m, mat] of orig) m.material = mat;
-        await this.tween(1.4, (k) => (pivot.rotation.y = Math.PI + k * Math.PI), easeOut);
-        // 상자로 이동 → 내려앉기
-        this.cam(spot.clone().setY(0.6), 3.0, 10, 24, 1.0);
-        const from = pivot.position.clone();
-        const to = spot.clone().setY(0.45 * s);
+        await this.tween(1.4, (k) => (ph.holder.rotation.y = Math.PI + k * Math.PI), easeOut);
+        ph.holder.rotation.y = 0;
+        // 호이스트가 내려와 부품을 건다
+        const hangTop = pedY + psz.y / 2 + 0.45;
+        await this.tween(1.0, (k) => hoist.hangAt(new THREE.Vector3(P.x, 5 - k * (5 - hangTop), P.z)), easeOut);
+        const carrier = new THREE.Group();
+        carrier.position.copy(ph.holder.position);
+        scene.add(carrier);
+        this.track(carrier);
+        carrier.attach(ph.holder);
+        hoist.attach(carrier, ph.local);
+        hoist.slack = 0;
+        await this.tween(0.35, (k) => (hoist.slack = k));
+        this.sfx('clamp', { gain: 0.7 });
+        // 케이스 위로 운반하며 포장 자세로 회전 → 폼 안으로 내림
+        const seatW = C.clone().add(c.seat);
+        const above = seatW.clone().setY(c.outer.y + psz.length() * 0.5 + 0.35);
+        const from = carrier.position.clone();
+        const up = from.clone().setY(above.y);
+        this.subject = new THREE.Box3().setFromCenterAndSize(seatW, c.outer).union(new THREE.Box3().setFromCenterAndSize(above, psz));
+        this.cam(seatW.clone().setY(0.7), 2.6 + c.outer.x * 0.7, 10, 26, 1.2);
         this.sfx('servo');
-        await this.tween(1.2, (k) => {
-          pivot.position.lerpVectors(from, to, k);
-          pivot.position.y += Math.sin(k * Math.PI) * 0.5;
-          holder.scale.setScalar(sc * (1 - k * 0.35));
+        const q0 = ph.holder.quaternion.clone();
+        await this.tween(2.0, (k) => {
+          const a = smooth(Math.min(1, k * 2));
+          const b = smooth(Math.max(0, k * 2 - 1));
+          carrier.position.lerpVectors(from, up, a).lerp(above, b);
+          ph.holder.quaternion.copy(q0).slerp(c.packQuat, smooth(k));
         });
+        await this.tween(1.1, (k) => carrier.position.lerpVectors(above, seatW, k), (x) => 1 - Math.pow(1 - x, 2.4));
+        // 케이스의 자식으로 (월드 변환 보존) → 정확한 자리로 미세 정착
+        c.cargo.attach(ph.holder);
+        ph.holder.position.copy(c.seat);
+        ph.holder.quaternion.copy(c.packQuat);
         this.sfx('clunk_light');
-      }
-      // 뚜껑 닫힘 + 잠금쇠
-      this.sfx('lid_creak');
-      await this.tween(0.9, (k) => crate.setOpen(1 - k, 1));
-      this.sfx('thunk', { gain: 0.7 });
-      for (let i = 0; i < crate.latches.length; i++) {
-        this.sfx('latch', { pitch: 1 + i * 0.05 });
         this.hap('snap');
-        const li = i;
-        await this.tween(0.18, (k) => {
-          const l = crate.latches[li];
-          l.node.quaternion.copy(l.rest).multiply(new THREE.Quaternion().setFromAxisAngle(l.axis, l.open * (1 - k)));
-        });
+        this.w.fx.puffs.jet(seatW.clone().setY(c.bodyH), UP, 6, 0.3, 0.04);
+        await this.tween(0.4, (k) => (hoist.slack = 1 - k));
+        hoist.detach();
+        void this.tween(1.0, (k) => hoist.hangAt(above.clone().setY(above.y + k * 4)));
       }
-      // 배송: 상자가 천장 리프트로 올라가 상대에게
-      this.caption('포장 완료', '상대가 일기를 열면 상자가 도착해요');
+      // 뚜껑 닫힘 + 잠금쇠가 바깥쪽부터 차례로 '철컥'
+      this.subject = caseBox.clone().translate(C);
+      this.cam(C.clone().setY(c.bodyH), 2.2 + c.outer.x * 0.8, 6, 18, 1.0);
+      this.sfx('lid_creak');
+      await this.tween(0.9, (k) => c.setLid(1 - k), (x) => x * x);
+      this.sfx('thunk', { gain: 0.8 });
+      this.shake(0.12);
+      const order = c.latches.map((_, i) => i).sort((a, b) => Math.abs(b - (c.latches.length - 1) / 2) - Math.abs(a - (c.latches.length - 1) / 2));
+      for (let j = 0; j < order.length; j++) {
+        const li = order[j];
+        this.sfx('latch', { pitch: 0.95 + j * 0.06 });
+        this.hap('snap');
+        await this.tween(0.2, (k) => c.setLatch(li, 1 - k), (x) => x * x * x);
+        await this.wait(0.12);
+      }
+      // 배송: 호이스트가 케이스째 들어 올린다 (부품은 케이스의 자식 → 함께 이동)
+      this.caption('포장 완료', '상대가 일기를 열면 케이스가 도착해요');
+      await this.tween(0.9, (k) => hoist.hangAt(C.clone().setY(5 - k * (5 - (c.outer.y + 0.5)))), easeOut);
+      hoist.attach(c.root, caseBox);
+      hoist.slack = 0;
+      await this.tween(0.35, (k) => (hoist.slack = k));
       this.sfx('servo_long');
-      await this.tween(1.8, (k) => (crate.root.position.y = k * k * 4), easeInOut);
+      await this.tween(2.0, (k) => (c.root.position.y = k * k * 4.6), easeInOut);
       this.hooks.onPhase?.('done');
       return 'done';
     } catch (e) {
@@ -680,11 +929,7 @@ export class Director {
   /** 임의 연출(발사 시네마틱·탐험 장면)을 같은 스케줄러·건너뛰기·정리 규칙으로 실행 */
   async runCustom(fn: (d: Director) => Promise<void>, opts: { auto?: boolean } = {}): Promise<'done' | 'cancelled'> {
     if (this.running) this.cancel();
-    this.cancelled = false;
-    this.skipping = false;
-    this.setAuto(!!opts.auto);
-    this.running = true;
-    this.release = this.w.stage.hold();
+    this.begin(opts.auto);
     try {
       await fn(this);
       this.hooks.onPhase?.('done');
@@ -736,6 +981,12 @@ export class Director {
   _impact = (...a: Parameters<Director['impact']>) => this.impact(...a);
 }
 
+/** 회전된 크기의 축 정렬 경계 상자 (원점 중심) */
+function aabbBox(size: THREE.Vector3, q: THREE.Quaternion) {
+  const b = new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(), size);
+  return b.applyMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(q));
+}
+
 // ══════════════════════════════════════════════════════════════════
 // 30단계 시나리오
 // ══════════════════════════════════════════════════════════════════
@@ -750,9 +1001,6 @@ function frontPts(d: Director, y: number, r: number, azs: number[]) {
   });
 }
 
-function lerpV(a: THREE.Vector3, b: THREE.Vector3, k: number) {
-  return a.clone().lerp(b, k);
-}
 
 const SCRIPTS: Record<number, Script> = {
   // 1. 설계도
@@ -776,7 +1024,7 @@ const SCRIPTS: Record<number, Script> = {
         if (m.isMesh) {
           m.material = mat;
           m.visible = m.geometry.type !== 'PlaneGeometry';
-        } else o.visible = true;
+        } else o.visible = !o.userData.fx; // 불꽃 효과는 홀로그램에서 제외
       });
       c.userData.home = p.homePos.clone();
       c.userData.dir = p.approach.clone();

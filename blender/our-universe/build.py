@@ -413,4 +413,5 @@ def main():
         print('[stats]', json.dumps({q: s['tris']['_total'] for q, s in summary.items()}))
 
 
-main()
+if __name__ == "__main__":
+    main()

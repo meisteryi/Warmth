@@ -27,6 +27,7 @@ import { World, type ViewMode } from './engine/world';
 import { Director } from './engine/assembly';
 import { journeyScene, launchCinematic } from './engine/launch';
 import { cachedCount } from './engine/assets';
+import { LOCATIONS, locationFor, revisitList, type LocationId } from './engine/spaceview';
 import {
   actAssemble, actCustom, actDesign, actJourney, actLaunchViewed, actOpen, actReady, actResave, actSimulate, actStart,
   actViewed, actWriteSeal, freshData, HARIN, JIWOO, load, NAMES, partnerOf, save, type PreviewData,
@@ -41,7 +42,7 @@ type Flow =
   | { kind: 'launch' }
   | { kind: 'journey'; index: number };
 
-type SheetId = null | 'custom' | 'settings' | 'test' | 'memory' | 'controls' | 'journey' | 'spec' | 'start';
+type SheetId = null | 'custom' | 'settings' | 'test' | 'memory' | 'controls' | 'journey' | 'spec' | 'start' | 'places';
 
 const MODES: { id: ViewMode; label: string }[] = [
   { id: 'exterior', label: '외관' },
@@ -84,6 +85,11 @@ export default function OurUniverseApp() {
   const [lost, setLost] = useState(false);
   const [tierKey, setTierKey] = useState(0);
   const [practice, setPractice] = useState<number | null>(null);
+  /** 화면만 보기 (UI 숨김 전체화면) */
+  const [hideUi, setHideUi] = useState(false);
+  /** 재방문 중인 장소 (진행도 변경 없음) */
+  const [visiting, setVisiting] = useState<LocationId | null>(null);
+  const [autoOrbit, setAutoOrbit] = useState(true);
   const busy = useRef(false);
 
   const tier: QualityTier = data.settings.quality === 'auto' ? detectTier() : data.settings.quality;
@@ -152,7 +158,8 @@ export default function OurUniverseApp() {
         if (!alive) return;
         w.timing['첫 화면 전체'] = Math.round(performance.now() - t0);
         w.show(assembledUpTo(dataRef.current.state));
-        w.overview(0.01);
+        // 발사 전 = 격납고, 발사 후 = 저장된 진행도의 장소 (새로고침·재진입 복원)
+        void w.goHome(factsOf(dataRef.current), 0.01);
         setLoaded(true);
       })
       .catch((e) => {
@@ -227,11 +234,37 @@ export default function OurUniverseApp() {
   }, [st.custom, loaded]);
 
   // 정적 진행도 표시 (연출 중이 아닐 때)
+  const jCount0 = journeyCount(st);
+  const launched0 = st.launch.launchedAt !== null;
   useEffect(() => {
     const w = worldRef.current;
     if (!w || !loaded || flow) return;
     w.show(upTo);
-  }, [upTo, loaded, flow]);
+    // 새 일기(개봉)로 진행도가 바뀌면 장소도 그에 맞게 — 시간 경과로는 절대 바뀌지 않는다
+    if (launched0) void w.goHome(factsOf(dataRef.current), 1.0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [upTo, loaded, flow, jCount0, launched0, st.custom.shipName, st.custom.initials[0], st.custom.initials[1], st.planetName]);
+
+  // UI 가 가리지 않는 '보이는 영역' → 카메라 투영 중심·프레이밍 기준
+  useEffect(() => {
+    const w = worldRef.current;
+    const host = hostRef.current;
+    if (!w || !host) return;
+    const H = host.clientHeight;
+    let top = 0;
+    let bot = 0;
+    if (!hideUi || flow) {
+      document.querySelectorAll('[data-ui="top"]').forEach((e) => {
+        const r = e.getBoundingClientRect();
+        if (r.height > 0) top = Math.max(top, r.bottom);
+      });
+      document.querySelectorAll('[data-ui="bottom"]').forEach((e) => {
+        const r = e.getBoundingClientRect();
+        if (r.height > 0) bot = Math.max(bot, H - r.top);
+      });
+    }
+    w.stage.setSafeInsets(Math.min(top, H * 0.32), Math.min(bot, H * 0.4));
+  });
 
   // 성능 표시
   useEffect(() => {
@@ -266,10 +299,20 @@ export default function OurUniverseApp() {
       w.frameOn(new THREE.Vector3(0, 0.7, 0), 4.2, 150, 4, 1.2);
     } else if (m === 'exploded') {
       w.frameOn(new THREE.Vector3(0, h * 0.55, 0), h * 2.4, 16, 12, 1.2);
+    } else if (w.space) {
+      void w.goHome(factsOf(dataRef.current), 1.0);
     } else {
       w.overview(1.0);
     }
     w.stage.wake(1500);
+  }, []);
+
+  const visitPlace = useCallback((id: LocationId | null) => {
+    const w = worldRef.current;
+    if (!w) return;
+    setVisiting(id);
+    w.visiting = id;
+    void w.goHome(factsOf(dataRef.current), 1.0);
   }, []);
 
   // ───────── 흐름 실행 ─────────
@@ -281,6 +324,10 @@ export default function OurUniverseApp() {
     if (!w || !dir || busy.current) return;
     busy.current = true;
     w.sound.unlock();
+    // 연출은 격납고(또는 장면 고유 환경)에서 — 지속 환경은 끝난 뒤 다시 복원
+    w.leaveHome();
+    w.visiting = null;
+    setVisiting(null);
     applyMode('exterior');
     setSheet(null);
     setFlow(f);
@@ -330,8 +377,9 @@ export default function OurUniverseApp() {
       setPhase('');
       const w2 = worldRef.current;
       if (w2) {
+        w2.clearHandoff();
         w2.show(assembledUpTo(dataRef.current.state));
-        w2.overview(1.2);
+        void w2.goHome(factsOf(dataRef.current), 1.2);
       }
     }
   }, [applyMode, say]);
@@ -425,21 +473,38 @@ export default function OurUniverseApp() {
       )}
 
       {/* 상단 바 */}
-      <div style={{ position: 'absolute', top: 0, left: 0, right: 0, padding: 'calc(env(safe-area-inset-top) + 10px) 14px 0', display: 'flex', alignItems: 'center', gap: 8, zIndex: 10 }}>
+      {/* 대비용 그라데이션 (UI 뒤에만, 피사체 영역은 비움) */}
+      {!(hideUi && !inFlow) && (
+        <>
+          <div aria-hidden style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 'calc(env(safe-area-inset-top) + 120px)', background: 'linear-gradient(rgba(8,7,6,0.62), rgba(8,7,6,0))', pointerEvents: 'none', zIndex: 9 }} />
+          <div aria-hidden style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 'calc(env(safe-area-inset-bottom) + 230px)', background: 'linear-gradient(rgba(8,7,6,0), rgba(8,7,6,0.7))', pointerEvents: 'none', zIndex: 9 }} />
+        </>
+      )}
+      {hideUi && !inFlow && (
+        <button aria-label="화면 UI 다시 보기" onClick={() => setHideUi(false)} style={{ position: 'absolute', top: 'calc(env(safe-area-inset-top) + 10px)', right: 12, zIndex: 40, width: 40, height: 40, borderRadius: 20, border: `1px solid ${T.edge}`, background: 'rgba(0,0,0,0.35)', color: T.dim, fontSize: 16 }}>◱</button>
+      )}
+      {!(hideUi && !inFlow) && (
+      <div data-ui="top" style={{ position: 'absolute', top: 0, left: 0, right: 0, padding: 'calc(env(safe-area-inset-top) + 10px) 14px 0', display: 'flex', alignItems: 'center', gap: 8, zIndex: 10 }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontSize: 12, color: T.faint, letterSpacing: 1 }}>우리의 우주 · 프리뷰</div>
           <div style={{ fontSize: 17, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {st.custom.shipName} <span style={{ color: T.amber, fontWeight: 600, fontSize: 14 }}>{launched ? `탐험 ${jCount}` : `${upTo} / 30`}</span>
           </div>
+          {launched && !inFlow && (
+            <div style={{ fontSize: 12, color: visiting ? T.cool : T.dim, textShadow: '0 1px 8px rgba(0,0,0,0.8)' }}>
+              {visiting ? `다시 방문 · ${LOCATIONS.find((l) => l.id === visiting)?.name}` : `현재 위치 · ${locationFor(jCount, launched)?.name ?? ''}`} · {journeyEvent(jCount)?.title ?? ''}
+            </div>
+          )}
         </div>
         <Chip onClick={() => setData((d) => ({ ...d, me: partnerOf(d.me) }))}>{NAMES[me]}로 보는 중</Chip>
         <Btn small onClick={() => setSheet('settings')} ariaLabel="설정">설정</Btn>
         <Btn small kind="soft" onClick={() => setSheet('test')} ariaLabel="테스트 패널">TEST</Btn>
       </div>
+      )}
 
       {/* 진행 막대 */}
-      {started && (
-        <div style={{ position: 'absolute', top: 'calc(env(safe-area-inset-top) + 62px)', left: 14, right: 14, height: 3, background: 'rgba(255,255,255,0.08)', borderRadius: 2, zIndex: 10 }}>
+      {started && !(hideUi && !inFlow) && (
+        <div data-ui="top" style={{ position: 'absolute', top: 'calc(env(safe-area-inset-top) + 62px)', left: 14, right: 14, height: 3, background: 'rgba(255,255,255,0.08)', borderRadius: 2, zIndex: 10 }}>
           <div style={{ width: `${(Math.min(upTo, 30) / 30) * 100}%`, height: '100%', background: T.amber, borderRadius: 2, transition: 'width .6s' }} />
         </div>
       )}
@@ -448,12 +513,14 @@ export default function OurUniverseApp() {
       {data.settings.showStats && stats && (
         <div style={{ position: 'absolute', top: 'calc(env(safe-area-inset-top) + 72px)', right: 14, fontSize: 11, fontFamily: 'monospace', color: T.dim, background: 'rgba(0,0,0,0.4)', padding: '4px 8px', borderRadius: 8, zIndex: 11, pointerEvents: 'none' }}>
           {stats.fps}fps · {stats.frameMs}ms · dpr {stats.dpr} · {stats.calls} calls · {Math.round(stats.triangles / 1000)}k tris{stats.jsHeapMB ? ` · ${stats.jsHeapMB}MB` : ''} · {stats.tier}
+          <br />
+          p95 {stats.frames.p95}ms · 1% low {stats.frames.low1Fps}fps · &gt;33ms {stats.frames.long33} · 조작중 p95 {stats.frames.interact.p95}ms · DPR변경 {stats.frames.dprChanges}
         </div>
       )}
 
       {/* 연출 자막 */}
       {caption && (
-        <div style={{ position: 'absolute', top: 'calc(env(safe-area-inset-top) + 90px)', left: 0, right: 0, textAlign: 'center', zIndex: 12, pointerEvents: 'none', padding: '0 24px' }}>
+        <div data-ui="top" style={{ position: 'absolute', top: 'calc(env(safe-area-inset-top) + 90px)', left: 0, right: 0, textAlign: 'center', zIndex: 12, pointerEvents: 'none', padding: '0 24px' }}>
           <div style={{ fontFamily: T.serif, fontSize: caption.title.length <= 2 ? 56 : 24, fontWeight: 700, textShadow: '0 2px 20px rgba(0,0,0,0.6)' }}>{caption.title}</div>
           {caption.sub && <div style={{ fontSize: 14, color: T.dim, marginTop: 6, textShadow: '0 1px 10px rgba(0,0,0,0.7)' }}>{caption.sub}</div>}
         </div>
@@ -463,7 +530,7 @@ export default function OurUniverseApp() {
       {inFlow && (
         <>
           {step && phase === 'interact' && (
-            <div style={{ position: 'absolute', top: 'calc(env(safe-area-inset-top) + 74px)', left: 14, right: 14, zIndex: 12, pointerEvents: 'none' }}>
+            <div data-ui="top" style={{ position: 'absolute', top: 'calc(env(safe-area-inset-top) + 74px)', left: 14, right: 14, zIndex: 12, pointerEvents: 'none' }}>
               <Panel style={{ padding: '10px 14px', display: 'flex', alignItems: 'center', gap: 10 }}>
                 <div style={{ display: 'flex', gap: 4 }}>
                   {Array.from({ length: step.total }).map((_, i) => (
@@ -477,15 +544,19 @@ export default function OurUniverseApp() {
           {curStageDef && (
             <div style={{ position: 'absolute', top: 'calc(env(safe-area-inset-top) + 12px)', left: 14, zIndex: 11, pointerEvents: 'none' }} />
           )}
-          <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, padding: '0 14px calc(env(safe-area-inset-bottom) + 12px)', display: 'flex', gap: 8, justifyContent: 'center', zIndex: 12 }}>
+          <div data-ui="bottom" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, padding: '0 14px calc(env(safe-area-inset-bottom) + 12px)', display: 'flex', gap: 8, justifyContent: 'center', zIndex: 12 }}>
+            {(flow?.kind === 'launch' || flow?.kind === 'journey' || flow?.kind === 'craft' || flow?.kind === 'unbox') ? null : (
+            <>
             <Chip active={data.settings.autoAssemble} onClick={() => setData((d) => ({ ...d, settings: { ...d.settings, autoAssemble: !d.settings.autoAssemble } }))}>
               자동 조립
             </Chip>
             <Chip active={data.settings.slowmo} onClick={() => setData((d) => ({ ...d, settings: { ...d.settings, slowmo: !d.settings.slowmo } }))}>
               슬로모션
             </Chip>
-            <Chip onClick={skip}>건너뛰기</Chip>
-            {(practice || flow?.kind === 'replay' || flow?.kind === 'journey') && <Chip onClick={cancelFlow}>그만 보기</Chip>}
+            </>
+            )}
+            <Chip onClick={skip}>{flow?.kind === 'launch' || flow?.kind === 'journey' ? '끝으로 건너뛰기' : '건너뛰기'}</Chip>
+            {(practice || flow?.kind === 'replay' || flow?.kind === 'journey' || flow?.kind === 'launch') && <Chip onClick={cancelFlow}>나가기</Chip>}
           </div>
           {practice && (
             <div style={{ position: 'absolute', top: 'calc(env(safe-area-inset-top) + 64px)', right: 14, fontSize: 11, color: T.amber, zIndex: 12 }}>체험 모드 · 진행 저장 안 함</div>
@@ -494,7 +565,7 @@ export default function OurUniverseApp() {
       )}
 
       {/* 기본 HUD */}
-      {showHud && (
+      {showHud && !hideUi && (
         <>
           {/* 새 소식 (사람별 미감상 연출) */}
           {started && pend.length > 0 && (
@@ -515,7 +586,7 @@ export default function OurUniverseApp() {
 
           {/* 작업대 대기열 */}
           {started && queue.length > 0 && !launched && (
-            <div style={{ position: 'absolute', left: 14, right: 14, bottom: 'calc(env(safe-area-inset-bottom) + 180px)', display: 'flex', gap: 6, overflowX: 'auto', zIndex: 10, touchAction: 'pan-x', WebkitOverflowScrolling: 'touch' }}>
+            <div data-ui="bottom" style={{ position: 'absolute', left: 14, right: 14, bottom: 'calc(env(safe-area-inset-bottom) + 180px)', display: 'flex', gap: 6, overflowX: 'auto', zIndex: 10, touchAction: 'pan-x', WebkitOverflowScrolling: 'touch' }}>
               {queue.map((c) => (
                 <div key={c.diaryId} style={{ flex: '0 0 auto', padding: '6px 10px', borderRadius: 12, border: `1px solid ${c.unlockedAt ? T.amber : T.edge}`, background: 'rgba(20,17,15,0.7)', fontSize: 12 }}>
                   <div style={{ color: c.unlockedAt ? T.amber : T.faint }}>
@@ -528,8 +599,20 @@ export default function OurUniverseApp() {
           )}
 
           {/* 감상 모드 */}
-          {started && upTo >= 3 && (
-            <div style={{ position: 'absolute', left: 0, right: 0, bottom: 'calc(env(safe-area-inset-bottom) + 134px)', display: 'flex', gap: 6, overflowX: 'auto', padding: '0 14px', zIndex: 10, touchAction: 'pan-x' }}>
+          {launched && (
+            <div data-ui="bottom" style={{ position: 'absolute', left: 0, right: 0, bottom: 'calc(env(safe-area-inset-bottom) + 134px)', display: 'flex', gap: 6, overflowX: 'auto', padding: '0 14px', zIndex: 10, touchAction: 'pan-x' }}>
+              {visiting && <Chip active onClick={() => visitPlace(null)}>현재 위치로</Chip>}
+              <Chip active={mode === 'exterior' && autoOrbit} onClick={() => { const w = worldRef.current; if (!w) return; const on = !autoOrbit; setAutoOrbit(on); w.stage.controls.autoRotate = on && !!w.space && w.location?.kind !== 'surface'; w.stage.wake(400); }}>천천히 돌기</Chip>
+              <Chip onClick={() => applyMode('exterior')}>시점 처음으로</Chip>
+              <Chip active={mode === 'cockpit'} onClick={() => applyMode(mode === 'cockpit' ? 'exterior' : 'cockpit')}>조종석</Chip>
+              <Chip onClick={() => setSheet('places')}>지나온 장소</Chip>
+              <Chip onClick={() => setSheet('journey')}>항해 기록</Chip>
+              <Chip onClick={() => setHideUi(true)}>화면만 보기</Chip>
+            </div>
+          )}
+          {started && upTo >= 3 && !launched && (
+            <div data-ui="bottom" style={{ position: 'absolute', left: 0, right: 0, bottom: 'calc(env(safe-area-inset-bottom) + 134px)', display: 'flex', gap: 6, overflowX: 'auto', padding: '0 14px', zIndex: 10, touchAction: 'pan-x' }}>
+              <Chip onClick={() => setHideUi(true)}>화면만 보기</Chip>
               {MODES.map((m) => (
                 <Chip key={m.id} active={mode === m.id} onClick={() => applyMode(m.id)}>
                   {m.label}
@@ -539,7 +622,7 @@ export default function OurUniverseApp() {
           )}
 
           {/* 하단 주요 동작 */}
-          <div style={{ position: 'absolute', left: 14, right: 14, bottom: 'calc(env(safe-area-inset-bottom) + 12px)', zIndex: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div data-ui="bottom" style={{ position: 'absolute', left: 14, right: 14, bottom: 'calc(env(safe-area-inset-bottom) + 12px)', zIndex: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
             <Btn kind="primary" disabled={!primary.act} onClick={() => { unlockAudio(); primary.act?.(); }} style={{ width: '100%', minHeight: 54, fontSize: 16 }}>
               {primary.label}
             </Btn>
@@ -642,6 +725,18 @@ export default function OurUniverseApp() {
         <JourneyPanel data={data} onPlay={(i) => void runFlow({ kind: 'journey', index: i })} onName={(name) => setData((d) => ({ ...d, state: { ...d.state, planetName: name.trim().slice(0, 16) || d.state.planetName, rev: d.state.rev + 1 } }))} />
       </Sheet>
 
+      <Sheet open={sheet === 'places'} onClose={() => setSheet(null)} title="지나온 장소 다시 보기">
+        <div style={{ fontSize: 13, color: T.dim, marginBottom: 8 }}>진행도는 바뀌지 않아요. 둘이 세운 기지·깃발·장비가 그대로 있어요.</div>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <Chip active={!visiting} onClick={() => { setSheet(null); visitPlace(null); }}>현재 위치 · {locationFor(jCount, launched)?.name ?? '격납고'}</Chip>
+          {revisitList(jCount, launched).map((l) => (
+            <Chip key={l.id} active={visiting === l.id} onClick={() => { setSheet(null); visitPlace(l.id); }}>{l.name}</Chip>
+          ))}
+        </div>
+        {revisitList(jCount, launched).length === 0 && <div style={{ fontSize: 13, color: T.faint, marginTop: 10 }}>아직 지나온 장소가 없어요.</div>}
+        <div style={{ fontSize: 11, color: T.faint, marginTop: 14 }}>행성·은하수 지도: Solar System Scope (CC BY 4.0) 를 보정해 사용</div>
+      </Sheet>
+
       <Sheet open={sheet === 'spec'} onClose={() => setSheet(null)} title="30단계 조립 명세" tall>
         <SpecTable onTry={(n) => { setSheet(null); void practiceStage(n); }} />
       </Sheet>
@@ -658,6 +753,8 @@ export default function OurUniverseApp() {
           onSpec={() => setSheet('spec')}
           onReconnect={() => { setTierKey((k) => k + 1); setData(load()); say('저장된 상태에서 다시 연결했어요'); }}
           onLowEnd={() => { setData((d) => ({ ...d, settings: { ...d.settings, quality: d.settings.quality === 'low' ? 'auto' : 'low' } })); setTierKey((k) => k + 1); }}
+          onQuality={(q) => { setData((d) => ({ ...d, settings: { ...d.settings, quality: q } })); setTierKey((k) => k + 1); }}
+          onVisit={(id) => { setSheet(null); visitPlace(id); }}
           say={say}
         />
       </Sheet>
@@ -960,8 +1057,10 @@ const GESTURE_LABEL: Record<string, string> = {
 
 // ───────────────────────── 테스트 패널 ─────────────────────────
 function TestPanel({
-  data, setData, stats, blocked, world, onRun, onPractice, onSpec, onReconnect, onLowEnd, say,
+  data, setData, stats, blocked, world, onRun, onPractice, onSpec, onReconnect, onLowEnd, onQuality, onVisit, say,
 }: {
+  onQuality: (q: 'high' | 'mid') => void;
+  onVisit: (id: LocationId | null) => void;
   data: PreviewData;
   setData: (f: (d: PreviewData) => PreviewData) => void;
   stats: PerfStats | null;
@@ -1067,6 +1166,37 @@ function TestPanel({
         ))}
       </div>
 
+      <Label>Phase 2 검사</Label>
+      <div style={row}>
+        <Btn small onClick={() => {
+          if (!world) return;
+          const cam = world.stage.camera.position;
+          const occ = world.cam.currentOcclusion(cam);
+          const au = world.cam.audit(cam);
+          say(`가림 프록시 ${Math.round(occ * 100)}% · 실제 메시 ${Math.round(au.frac * 100)}%${au.names.length ? ` (${au.names.join(', ')})` : ''} · 반투명 ${world.cam.fadedCount}`);
+        }}>현재 카메라 가림 측정</Btn>
+        <Btn small onClick={() => { if (!world) return; say(world.cam.toggleLog() ? '카메라 기록 시작' : '카메라 기록 끔'); }}>카메라 기록 {world?.cam.logEnabled ? '끄기' : '켜기'}</Btn>
+        <Btn small onClick={() => { if (!world) return; const L = world.cam.log; const bad = L.filter((x) => x.occl > 0.2 && !x.faded.length).length; say(`카메라 이동 ${L.length}회 · 회피 ${L.filter((x) => x.moved > 0).length} · 반투명 ${L.filter((x) => x.faded.length).length} · 가림 남음 ${bad}`); }}>카메라 기록 요약</Btn>
+        <Btn small onClick={() => { const c = world?.lastCase; if (!c) { say('최근 케이스 없음 (제작·언박싱 실행 후)'); return; } const cargo = c.cargo.children[0]; say(cargo ? `케이스 ${c.kind} ${c.outer.toArray().map((v) => v.toFixed(2)).join('×')}m · 포함 ${c.contains(cargo).ok ? 'OK' : '초과'}` : `케이스 ${c.kind} (비어 있음)`); }}>케이스 포함 검사</Btn>
+      </div>
+      <div style={row}>
+        <select defaultValue="" onChange={(e) => { const l = LOCATIONS.find((x) => x.id === e.target.value); if (l) setData((d) => actJourney(actSimulate(d, 30, 30), l.from)); }} style={{ ...selectStyle }}>
+          <option value="" disabled>장소 바로가기 (진행 상태 설정)</option>
+          {LOCATIONS.map((l) => (
+            <option key={l.id} value={l.id}>{l.from} · {l.name}</option>
+          ))}
+        </select>
+        <Btn small onClick={() => onVisit(null)}>현재 위치로</Btn>
+        {LOCATIONS.filter((l) => l.revisit).map((l) => (
+          <Btn key={l.id} small onClick={() => onVisit(l.id)}>{l.name}</Btn>
+        ))}
+      </div>
+      <div style={row}>
+        <Btn small onClick={() => onQuality('high')}>고품질(hi)</Btn>
+        <Btn small onClick={() => onQuality('mid')}>모바일(mobile)</Btn>
+        <Btn small onClick={() => { world?.stage.frameLog.reset(); say('프레임 통계 초기화'); }}>프레임 통계 초기화</Btn>
+      </div>
+
       <Label>성능 · 안정성</Label>
       <div style={{ fontFamily: 'monospace', fontSize: 11, color: T.dim, lineHeight: 1.6 }}>
         {stats ? (
@@ -1078,6 +1208,10 @@ function TestPanel({
             JS 메모리 {stats.jsHeapMB ?? '측정 불가(Safari)'}MB · GLB 캐시 {cachedCount()}개
             <br />
             로딩(ms) {Object.entries(stats.loads).map(([k2, v]) => `${k2} ${v}`).join(' · ')}
+            <br />
+            프레임 {stats.frames.n}개 · 평균 {stats.frames.avgMs} · p50 {stats.frames.p50} · p95 {stats.frames.p95} · p99 {stats.frames.p99}ms · 1% low {stats.frames.low1Fps}fps · &gt;33ms {stats.frames.long33} · &gt;50ms {stats.frames.long50}
+            <br />
+            조작 중 프레임 {stats.frames.interact.n}개 · p95 {stats.frames.interact.p95}ms · 1% low {stats.frames.interact.low1Fps}fps · DPR 변경 {stats.frames.dprChanges}회
           </>
         ) : (
           '측정 중…'
@@ -1096,3 +1230,9 @@ function TestPanel({
 }
 
 const selectStyle: React.CSSProperties = { minHeight: 34, borderRadius: 10, background: '#2a2522', color: T.text, border: `1px solid ${T.edge}`, padding: '4px 8px', fontSize: 13 };
+
+/** 지속 환경 결정에 쓰는 사실 (진행도는 개봉된 새 일기 수로만) */
+function factsOf(d: PreviewData) {
+  const s = d.state;
+  return { count: journeyCount(s), launched: s.launch.launchedAt !== null, initials: s.custom.initials as [string, string], shipName: s.custom.shipName, planetName: s.planetName ?? null };
+}

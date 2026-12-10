@@ -27,10 +27,15 @@ npx next dev -p 3417            # → http://localhost:3417/preview/our-universe
 node scripts/test-our-universe-logic.mjs      # 진행 규칙 · 30단계 명세 고유성 (46항목)
 node scripts/test-our-universe-stages.mjs     # 30단계 연출 런타임 (DESIGN=A|B|C, SKIP=1)
 node scripts/test-our-universe-preview.mjs    # 브라우저: 외부 요청 0건 · 터치 결합 · 분해도 원위치 · 발사/탐험 · 메모리
+node scripts/test-our-universe-phase2.mjs     # Phase 2: 30단계 실제 터치 조작 · 흔들림 · 카메라 가림 · 상자 포함/동행 · 지속 공간
+                                              #   (DESIGNS=A,B,C · FROM/TO · PART=stages,case,space)
+node scripts/capture-our-universe.mjs         # 모바일 화면 캡처 (전/후 비교용)
 node scripts/gen-our-universe-spec.mjs        # ASSEMBLY_SPEC.md 재생성
 
 # 모델 재생성 (Blender 5.x, 백그라운드)
 blender -b --factory-startup -P blender/our-universe/build.py -- --design B --export --validate --render
+blender -b --factory-startup -P blender/our-universe/env_assets.py -- --render        # 기지·로버·깃발·암석·케이스 등
+python blender/our-universe/textures.py <Solar System Scope 원본 폴더>                 # 행성·하늘 텍스처
 ```
 
 ### 외부(아이폰) 임시 프리뷰
@@ -110,7 +115,10 @@ match /rooms/{roomCode}/universe/{docId} {
 |---|---|---|
 | 우주선 3종 · 격납고 3D 모델 | `blender/our-universe/*.py` 로 절차적 생성 (자체 제작) | GLB + meshopt 압축, 품질 hi/mobile × 청크 4개 |
 | 재질 · 브러시드 결 · 태양전지 셀 · 연료 흐름 | 셰이더 코드 (텍스처 없음) | 텍스처 메모리 0 |
-| 우주 하늘 · 행성 · 고리 · 별 | 절차적 셰이더 | 외부 이미지 없음 |
+| 행성 표면 · 구름 · 밤 조명 · 토성 고리 · 은하수 | [Solar System Scope](https://www.solarsystemscope.com/textures/) 2K/8K 맵 — **CC BY 4.0** | `blender/our-universe/textures.py` 로 톤 보정·축소 → `public/our-universe/space/*_{hi,mobile}.webp`. 앱 '지나온 장소' 화면에 출처 표기 |
+| 365편 새 행성 · 달 레골리스 · 화성 모래 (알베도+노멀) | `textures.py` 절차적 생성 (자체 제작) | 타일링 |
+| 하늘 셰이더 (별 반짝임 · 대기 · 태양 원반) · 행성 셰이더 (낮밤 경계 · 대기 림 · 바다 반사 · 고리 그림자) | 셰이더 코드 (자체 제작) | |
+| 달 기지 · 화성 기지 · 6륜 로버 · 깃발 · 위성 · 새 행성 기지 · 암석 · 운반 케이스 키트 | `blender/our-universe/env_assets.py` 절차적 모델링 (자체 제작) | `public/our-universe/models/env-*-{hi,mobile}.glb` |
 | 사운드 약 45종 | WebAudio 실시간 합성 (자체 제작) | 음원 파일·저작권 표기 불필요 |
 | 디자인 썸네일 | Blender 렌더 (`public/our-universe/designs/*.webp`) | 자체 제작 |
 | 라이브러리 | three (MIT), meshoptimizer 디코더 (MIT, three 포함) | 기존 의존성 |
@@ -125,4 +133,21 @@ match /rooms/{roomCode}/universe/{docId} {
 | 우주선 1종 hi (4청크 합) | A 약 3.2 MB · B 약 1.8 MB · C 약 1.5 MB |
 | 우주선 1종 mobile | A 약 1.8 MB · B 약 1.1 MB · C 약 1.1 MB |
 
+| 환경 모델 mobile (케이스·암석·달 기지·깃발·화성 기지·로버·위성·새 행성) | 46 · 30 · 262 · 39 · 449 · 231 · 51 · 87 KB |
+| 우주 텍스처 (하늘·행성·지면) | mobile 합 약 1.1 MB · hi 합 약 4.0 MB |
+
 첫 화면은 현재 단계에 필요한 청크만 받고, 나머지는 유휴 시간에 미리 받습니다.
+환경 모델·텍스처는 그 장소에 있을 때만 받고, 장소를 떠나면 해제합니다.
+
+## 7. Phase 2 — 카메라 · 운반 · 흔들림 · 지속 공간
+
+| 주제 | 구현 | 위치 |
+|---|---|---|
+| 가림 회피 카메라 | 격납고 장애물(모니터·기둥·작업대·랙·로봇팔 실시간 링크)을 캡슐/원기둥 근사로 두고, 피사체 상자 15점 가림률을 방위·고도·거리 후보로 탐색. 경로 중간도 표본 검사. 안 되면 마지막 수단으로 반투명 처리 후 복원 | `engine/camera.ts` |
+| UI 안전 영역 프레이밍 | 상·하단 UI 높이를 재서 `setViewOffset` 으로 주점 이동, 피사체 상자가 남은 영역에 들어오는 거리 계산 | `core.ts` `world.ts` |
+| 자동 연출 ↔ 사용자 조작 분리 | 연출 중 OrbitControls 비활성, 손가락이 닿아 있는 동안 재구도 금지 | `core.ts` `world.ts` |
+| 운반 케이스 | 부품 경계 상자로 24개 직각 자세 중 가장 납작한 자세 선택 → 소형/장형/대형 장비 케이스, 실제 크기 유지(축소 없음). 금속 프레임·순차 잠금 래치·라벨·폼 | `engine/case.ts` |
+| 상자와 부품의 부모 관계 | 포장 시 부품을 케이스 `cargo` 에 attach → 케이스가 움직이면 함께 이동. 개봉 시 호이스트 캐리어로 꺼내 실제 부품을 조립 시작점으로 인계 | `assembly.ts` |
+| 흔들림 원인 제거 | 리사이즈 때 FOV 초기화 · DPR 진동 · 포인터 원시 입력 직결 · 프레임 순서(팔↔부품) · 61Hz 카메라 흔들기 · 10Hz 결합 진동 · 드래그 화면 매핑이 부품 이동 중 바뀜 · 경계 상자 계산의 오래된 월드 행렬 | `core.ts` `gestures.ts` `hangar.ts` `assembly.ts` |
+| 지속 공간 | 발사 후 기본 화면 = 진행도에 맞는 장소 (지구 궤도 → … → 새 행성). 새로고침 복원, 실제 시간으로 진행 안 함, 지나온 장소 재방문 후 현재 위치 복귀, 미획득 자산 비표시 | `engine/spaceview.ts` |
+

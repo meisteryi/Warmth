@@ -71,6 +71,15 @@ const COMMON: Record<string, Spec> = {
   lamp_warm: { color: '#2a1f14', metal: 0, rough: 0.4, emissive: '#ffd2a0', ei: 3.2 },
   lamp_cool: { color: '#0f141a', metal: 0, rough: 0.4, emissive: '#cfe2ff', ei: 2.0 },
   concrete: { color: '#6d6a66', metal: 0, rough: 0.9 },
+  // 운송 케이스 · 탐험 환경 (env_assets.py 재질 이름과 동일)
+  case_shell: { color: '#cfc6b4', metal: 0, rough: 0.36, coat: 0.6 },
+  case_metal: { color: '#b9b2a6', metal: 1, rough: 0.3, brush: true },
+  rock: { color: '#4d4843', metal: 0, rough: 0.94 },
+  rock_dark: { color: '#2c2926', metal: 0, rough: 0.96 },
+  foil_gold: { color: '#d9a45a', metal: 1, rough: 0.34 },
+  flag_cloth: { color: '#f1ece2', metal: 0, rough: 0.86 },
+  pad: { color: '#3a3936', metal: 0.3, rough: 0.72 },
+  glow_window: { color: '#2a1d10', metal: 0, rough: 0.4, emissive: '#ffc27a', ei: 2.2 },
 };
 
 export const HULL_PART_KEYS = ['skin_lower', 'skin_left', 'skin_right', 'skin_rear', 'nose', 'emblem', 'canopy'];
