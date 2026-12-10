@@ -16,6 +16,7 @@ export interface WaxPieceData {
   size: number;
   photoUrl?: string; // 프리뷰 썸네일 사진 URL
   diary?: DiaryData; // 연결된 DiaryData 원본
+  sealed?: boolean; // 아직 개봉하지 않은 상대 편지 (제목 · 사진 · 감정 마스킹됨)
 }
 
 export type JarItemStyle = 'wax' | 'marble';

@@ -17,10 +17,58 @@ import { SunlightSceneManager } from './SunlightScene';
 import { JarPhysicsEngine } from './waxPhysics';
 import { MarblePhysicsEngine } from './marblePhysics';
 import { soundEngine } from '@/lib/audio';
+import { hapticFeedback } from '@/lib/haptics';
+import { OrbJarController, type OrbPhase, type PhotoStatus } from '@/features/memory-orbs/OrbJarController';
+import { orbRecordFromPiece, type OrbRecord } from '@/features/memory-orbs/records';
+import { AdaptiveQuality } from '@/features/memory-orbs/quality';
+import { findNewborns, markSeen } from '@/features/memory-orbs/birthLedger';
+import { pickMemory, loadRecent, pushRecent } from '@/features/memory-orbs/memoryPicker';
+import { tuningOf, DEFAULT_ORB_DESIGN, type OrbTuning } from '@/features/memory-orbs/designs';
+import type { OrbBackdrop } from '@/features/memory-orbs/render/orbMaterial';
+import type { PhotoMode } from '@/features/memory-orbs/render/HeroOrb';
+import type { PhotoResolver } from '@/features/memory-orbs/render/photoCache';
+import OrbMemoryCard from '@/features/memory-orbs/components/OrbMemoryCard';
 
 export interface MemoryJarCanvasHandle {
   shake: () => boolean;
   slideTransition: (direction: 'prev' | 'next', onMidpoint: () => void) => boolean;
+}
+
+/** 기억구슬(구슬 모드) 옵션. 앱에서는 scope(방 코드)만 넘기고, 나머지는 프리뷰 실험용 */
+export interface OrbCanvasOptions {
+  tuning?: OrbTuning;
+  backdrop?: OrbBackdrop;
+  photoMode?: PhotoMode;
+  /** 애니메이션 배속 (프리뷰: 0.25 · 0.5 · 1) */
+  speed?: number;
+  /** 미지정 시 OS 의 '동작 줄이기' 설정을 따른다 */
+  reducedMotion?: boolean;
+  /** 탄생 장부 · 최근 꺼낸 기억 범위 (방 코드) */
+  scope?: string;
+  photoResolver?: PhotoResolver;
+  /** 병 속 구슬용 썸네일 주소 (운영: Storage `_t.jpg`, 없으면 null → 원본) */
+  thumbResolver?: (url: string) => Promise<string | null>;
+  /** 프리뷰 비교용: 기존 구슬(리뉴얼 전) */
+  legacyMarble?: boolean;
+  forceTier?: number | null;
+  /** 새 일기 구슬의 탄생 연출 자동 재생 (기본 true) */
+  autoBirth?: boolean;
+  onController?: (c: OrbJarController | null, debug: OrbCanvasDebug | null) => void;
+}
+
+export interface OrbCanvasDebug {
+  renderer: THREE.WebGLRenderer;
+  quality: AdaptiveQuality;
+  perf: {
+    fps: number;
+    frameMs: number;
+    firstFrameMs: number | null;
+    mountedAt: number;
+    longTasks: number;
+    longTaskMs: number;
+  };
+  pickRandom: () => boolean;
+  startBirth: (id: string) => boolean;
 }
 
 export interface MemoryJarCanvasProps {
@@ -32,6 +80,7 @@ export interface MemoryJarCanvasProps {
   showSunlightBadge?: boolean;
   showHint?: boolean;
   className?: string;
+  orb?: OrbCanvasOptions;
 }
 
 /**
@@ -101,6 +150,7 @@ export const MemoryJarCanvas = forwardRef<MemoryJarCanvasHandle, MemoryJarCanvas
       showSunlightBadge = true,
       showHint = true,
       className = '',
+      orb,
     },
     ref
   ) => {
@@ -118,6 +168,46 @@ export const MemoryJarCanvas = forwardRef<MemoryJarCanvasHandle, MemoryJarCanvas
     const physicsEngineRef = useRef<JarPhysicsEngine | MarblePhysicsEngine | null>(null);
     const hoveredMeshRef = useRef<THREE.Mesh | null>(null);
     const itemStyle = options.itemStyle ?? 'wax';
+
+    // ── 기억구슬 (구슬 모드) ──
+    const useOrbs = itemStyle === 'marble' && !orb?.legacyMarble;
+    const orbRef = useRef(orb);
+    useEffect(() => {
+      orbRef.current = orb;
+    }, [orb]);
+    const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+    const orbCtrlRef = useRef<OrbJarController | null>(null);
+    const qualityRef = useRef<AdaptiveQuality | null>(null);
+    const perfRef = useRef<OrbCanvasDebug['perf']>({
+      fps: 0,
+      frameMs: 0,
+      firstFrameMs: null,
+      mountedAt: 0,
+      longTasks: 0,
+      longTaskMs: 0,
+    });
+    const [orbCard, setOrbCard] = useState<{
+      record: OrbRecord;
+      visible: boolean;
+    } | null>(null);
+    const [orbPhase, setOrbPhase] = useState<OrbPhase>('idle');
+    const [orbPhoto, setOrbPhoto] = useState<PhotoStatus>('none');
+    const [orbPhotoIdx, setOrbPhotoIdx] = useState<{ index: number; count: number }>({ index: 0, count: 0 });
+    const [orbCardTop, setOrbCardTop] = useState(0);
+    const [orbCount, setOrbCount] = useState(0);
+    const pendingBirthRef = useRef<string | null>(null);
+    const pendingBirthAtRef = useRef(0);
+    const skipNextRef = useRef(false);
+    const pickRandomRef = useRef<() => boolean>(() => false);
+    const prefersReduced = useRef(false);
+    useEffect(() => {
+      if (typeof window === 'undefined' || !window.matchMedia) return;
+      const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+      prefersReduced.current = mq.matches;
+      const on = () => (prefersReduced.current = mq.matches);
+      mq.addEventListener?.('change', on);
+      return () => mq.removeEventListener?.('change', on);
+    }, []);
 
     // 옵션 최신 참조 유지 (불필요한 전체 씬 리렌더링/파괴 방지)
     const optionsRef = useRef(options);
@@ -170,6 +260,16 @@ export const MemoryJarCanvas = forwardRef<MemoryJarCanvasHandle, MemoryJarCanvas
       if (now - lastShakeTimeRef.current < 1000) {
         return false; // 1초 내 중복 실행 차단
       }
+      // 기억구슬: 꺼낸 구슬 · 탄생 연출 중에는 흔들지 않는다
+      const oc = orbCtrlRef.current;
+      if (oc) {
+        if (!oc.shake()) return false;
+        lastShakeTimeRef.current = now;
+        try {
+          soundEngine.playTileSlideSound();
+        } catch {}
+        return true;
+      }
       lastShakeTimeRef.current = now;
 
       if (physicsEngineRef.current) {
@@ -204,6 +304,150 @@ export const MemoryJarCanvas = forwardRef<MemoryJarCanvasHandle, MemoryJarCanvas
       slideTransition: handleSlideTransition,
     }));
 
+    // ── 기억구슬 컨트롤러 생성 · 해제 ──
+    const applyOrbQuality = (ctrl: OrbJarController) => {
+      const q = qualityRef.current;
+      const r = rendererRef.current;
+      const sm = sceneManagerRef.current;
+      const container = containerRef.current;
+      if (!q || !r || !sm || !container) return;
+      const tier = q.current;
+      const dpr = Math.min(window.devicePixelRatio || 1, tier.dprCap);
+      r.setPixelRatio(dpr);
+      r.setSize(container.clientWidth || 360, container.clientHeight || 480);
+      ctrl.setQuality(tier);
+      ctrl.setViewport(container.clientWidth || 360, container.clientHeight || 480, dpr);
+      const sh = sm.sunLight.shadow;
+      if (sh.mapSize.width !== tier.shadowSize) {
+        sh.mapSize.set(tier.shadowSize, tier.shadowSize);
+        sh.map?.dispose();
+        sh.map = null;
+      }
+    };
+
+    const createOrbController = (jarGroup: THREE.Group): OrbJarController | null => {
+      const sm = sceneManagerRef.current;
+      const r = rendererRef.current;
+      if (!sm || !r) return null;
+      const o = orbRef.current;
+      const isMobile = window.innerWidth < 768 || /iPhone|iPad|Android/i.test(navigator.userAgent);
+      const ctrl = new OrbJarController({
+        scene: sm.scene,
+        camera: sm.camera,
+        renderer: r,
+        jarGroup,
+        tuning: o?.tuning ?? tuningOf(DEFAULT_ORB_DESIGN),
+        backdrop: o?.backdrop ?? 'warm',
+        isMobile,
+      });
+      ctrl.speed = o?.speed ?? 1;
+      ctrl.reducedMotion = o?.reducedMotion ?? prefersReduced.current;
+      if (o?.photoMode) ctrl.setPhotoMode(o.photoMode);
+      ctrl.setPhotoResolver(o?.photoResolver);
+      ctrl.setThumbResolver(o?.thumbResolver);
+      ctrl.onPhase = (p) => setOrbPhase(p);
+      ctrl.onCard = (rec, visible) => {
+        if (rec && visible) {
+          const hs = ctrl.heroScreen();
+          setOrbCardTop(Math.round(hs.y + hs.r + 14));
+          setOrbCard({ record: rec, visible: true });
+        } else setOrbCard((prev) => (prev ? { ...prev, visible: false } : null));
+      };
+      ctrl.onPhoto = (s) => setOrbPhoto(s);
+      ctrl.onPhotoIndex = (index, count) => setOrbPhotoIdx({ index, count });
+      ctrl.onImpact = (s) => {
+        if (s > 0.12 && (optionsRef.current.soundEnabled ?? true)) soundEngine.playGlassTink(s * 0.55);
+      };
+      ctrl.onBirthChime = () => {
+        soundEngine.playGlassTink(0.8, true);
+        hapticFeedback.light();
+      };
+      const q = new AdaptiveQuality(AdaptiveQuality.initialFor(isMobile, navigator.hardwareConcurrency || 4));
+      if (o?.forceTier !== undefined && o.forceTier !== null) q.forced = o.forceTier;
+      q.onChange = () => applyOrbQuality(ctrl);
+      qualityRef.current = q;
+      orbCtrlRef.current = ctrl;
+      applyOrbQuality(ctrl);
+      o?.onController?.(ctrl, {
+        renderer: r,
+        quality: q,
+        perf: perfRef.current,
+        pickRandom: () => pickRandomRef.current(),
+        startBirth: (id: string) => ctrl.startBirth(id),
+      });
+      return ctrl;
+    };
+
+    const disposeOrbController = () => {
+      const ctrl = orbCtrlRef.current;
+      if (!ctrl) return;
+      ctrl.dispose();
+      orbCtrlRef.current = null;
+      qualityRef.current = null;
+      pendingBirthRef.current = null;
+      orbRef.current?.onController?.(null, null);
+      setOrbCard(null);
+      setOrbPhase('idle');
+      // 왁스 모드 원래 해상도 정책으로 복귀
+      const r = rendererRef.current;
+      const container = containerRef.current;
+      if (r && container) {
+        const isMobile = window.innerWidth < 768;
+        r.setPixelRatio(Math.min(window.devicePixelRatio, isMobile ? 1.5 : 2));
+        r.setSize(container.clientWidth || 360, container.clientHeight || 480);
+      }
+    };
+
+    /** 구슬 모드 내용 반영 (+ 처음 보는 새 일기 구슬은 탄생 연출 대기) */
+    const applyOrbRecords = (ctrl: OrbJarController) => {
+      const records = pieces.map(orbRecordFromPiece);
+      const o = orbRef.current;
+      let frozen: string[] = [];
+      if (o?.scope && (o.autoBirth ?? true) && ctrl.phase === 'idle') {
+        const fresh = findNewborns(
+          o.scope,
+          records.map((r) => r.id)
+        );
+        if (fresh.length) {
+          // 탄생 연출은 최근 7일 안에 쓰인 가장 새 기록 하나만.
+          // 연출하지 않을 것은 지금 '본 것'으로, 연출할 1개는 실제로 시작하는 순간 기록
+          // (화면 재생성 · 컨텍스트 복구로 두 번 마운트돼도 연출이 사라지거나 반복되지 않게)
+          const now = Date.now();
+          const recent = fresh.filter((id) => {
+            const t = Date.parse(records.find((r) => r.id === id)?.createdAt || '');
+            return Number.isFinite(t) && now - t < 7 * 86400000;
+          });
+          const chosen = recent.length ? recent[recent.length - 1] : null;
+          markSeen(
+            o.scope,
+            fresh.filter((id) => id !== chosen)
+          );
+          if (chosen) {
+            frozen = [chosen];
+            pendingBirthRef.current = chosen;
+            pendingBirthAtRef.current = performance.now() + 700;
+          }
+        }
+      }
+      ctrl.setRecords(records, frozen);
+      queueMicrotask(() => setOrbCount(records.length));
+    };
+
+    // 프리뷰 · 설정에서 바뀌는 구슬 옵션 반영 (장면 재생성 없음)
+    useEffect(() => {
+      const ctrl = orbCtrlRef.current;
+      if (!ctrl || !orb) return;
+      if (orb.tuning) ctrl.setTuning(orb.tuning);
+      if (orb.backdrop) ctrl.applyBackdrop(orb.backdrop);
+      if (orb.photoMode) ctrl.setPhotoMode(orb.photoMode);
+      ctrl.speed = orb.speed ?? 1;
+      ctrl.reducedMotion = orb.reducedMotion ?? prefersReduced.current;
+      ctrl.setPhotoResolver(orb.photoResolver);
+      ctrl.setThumbResolver(orb.thumbResolver);
+      const q = qualityRef.current;
+      if (q && (orb.forceTier ?? null) !== q.forced) q.force(orb.forceTier ?? null);
+    }, [orb]);
+
     // pieces 또는 itemStyle(왁스/구슬) 변경 시 씬 전체를 파괴하지 않고 내부 그룹만 안전하게 갱신
     useEffect(() => {
       if (!jarGroupRef.current) return;
@@ -212,7 +456,17 @@ export const MemoryJarCanvas = forwardRef<MemoryJarCanvasHandle, MemoryJarCanvas
       // 이전 내용물 그룹 제거
       if (waxGroupRef.current) {
         jarGroup.remove(waxGroupRef.current);
+        waxGroupRef.current = null;
       }
+
+      if (useOrbs) {
+        physicsEngineRef.current = null;
+        waxMeshesRef.current = [];
+        const ctrl = orbCtrlRef.current ?? createOrbController(jarGroup);
+        if (ctrl) applyOrbRecords(ctrl);
+        return;
+      }
+      disposeOrbController();
 
       if (itemStyle === 'marble') {
         const { marbleGroup, marbleMeshes, marbleObjects } = createGlassMarblesGroup(pieces);
@@ -239,14 +493,17 @@ export const MemoryJarCanvas = forwardRef<MemoryJarCanvasHandle, MemoryJarCanvas
       }
 
       // 현재 프리뷰 팝업이 열려있다면 새로 갱신된 pieces에서 1:1 매칭되는 최신 일기 데이터로 자동 동기화
-      setSelectedPiece((prev) => {
-        if (!prev) return null;
-        const matching = pieces.find(
-          (p) => (p.diaryId && p.diaryId === prev.diaryId) || p.id === prev.id || p.title === prev.title
-        );
-        return matching || prev;
-      });
-    }, [pieces, itemStyle]);
+      queueMicrotask(() =>
+        setSelectedPiece((prev) => {
+          if (!prev) return null;
+          const matching = pieces.find(
+            (p) => (p.diaryId && p.diaryId === prev.diaryId) || p.id === prev.id || p.title === prev.title
+          );
+          return matching || prev;
+        })
+      );
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [pieces, itemStyle, useOrbs]);
 
     // 메인 Three.js 캔버스 렌더러 & 씬 라이프사이클 (마운트 시 단 1회만 초기화)
     useEffect(() => {
@@ -295,8 +552,16 @@ export const MemoryJarCanvas = forwardRef<MemoryJarCanvasHandle, MemoryJarCanvas
         jarGroupRef.current = jarGroup;
         setCorkOpenRef.current = setCorkOpen;
 
-        // 초기 내용물 그룹 생성 (실링 왁스 vs 유리구슬)
-        if ((optionsRef.current.itemStyle ?? 'wax') === 'marble') {
+        rendererRef.current = renderer;
+        perfRef.current.mountedAt = performance.now();
+        perfRef.current.firstFrameMs = null;
+
+        // 초기 내용물 그룹 생성 (실링 왁스 vs 기억구슬 vs 기존 유리구슬[프리뷰 비교용])
+        if (useOrbs) {
+          sceneManager.scene.add(jarGroup);
+          const ctrl = createOrbController(jarGroup);
+          if (ctrl) applyOrbRecords(ctrl);
+        } else if ((optionsRef.current.itemStyle ?? 'wax') === 'marble') {
           const { marbleGroup, marbleMeshes, marbleObjects } = createGlassMarblesGroup(pieces);
           waxGroupRef.current = marbleGroup;
           waxMeshesRef.current = marbleMeshes;
@@ -372,7 +637,14 @@ export const MemoryJarCanvas = forwardRef<MemoryJarCanvasHandle, MemoryJarCanvas
 
           // 물리 시뮬레이션 갱신 (흔들림 및 연속 텀블링 낙하 — 왁스/구슬 전환 시에도 최신 엔진 참조)
           const activePhysics = physicsEngineRef.current;
-          if (activePhysics) {
+          const orbCtrl = orbCtrlRef.current;
+          if (orbCtrl) {
+            // 기억구슬: 물리는 컨트롤러가 렌더 직전에 갱신, 병 흔들림 오프셋만 여기서 반영
+            const so = orbCtrl.shakeOffset;
+            jarGroup.position.x = so.x + slideOffsetXRef.current;
+            jarGroup.position.y = -2.342 + so.y;
+            jarGroup.position.z = so.z;
+          } else if (activePhysics) {
             activePhysics.update(deltaTime);
 
             // 병 자체의 탄성 흔들림 오프셋 + 슬라이드 미끄러짐 반영 (책상 상판 -2.35와 Z-fighting 방지를 위해 -2.342 기준)
@@ -404,9 +676,41 @@ export const MemoryJarCanvas = forwardRef<MemoryJarCanvasHandle, MemoryJarCanvas
           jarGroup.rotation.x = 0; // 하이앵글 시점에서 위아래 회전 완전 고정 (왁스 돌출 방지)
           jarGroup.rotation.z = slideTiltZRef.current;
 
+          if (orbCtrl) {
+            orbCtrl.update(deltaTime);
+            // 탄생 연출 대기 중인 새 구슬: 병이 먼저 보인 뒤 (슬라이드 · 선택 중이 아닐 때) 시작
+            const pend = pendingBirthRef.current;
+            if (pend && orbCtrl.phase === 'idle' && !slideAnimRef.current?.active && currentTime >= pendingBirthAtRef.current) {
+              pendingBirthRef.current = null;
+              const scope = orbRef.current?.scope;
+              if (orbCtrl.startBirth(pend) && scope) markSeen(scope, [pend]);
+            }
+          }
+
+          // 프레임 측정 (HUD · 적응형 품질)
+          const perf = perfRef.current;
+          const frameMs = deltaTime * 1000;
+          perf.frameMs = perf.frameMs * 0.9 + frameMs * 0.1;
+          perf.fps = perf.frameMs > 0 ? 1000 / perf.frameMs : 0;
+          if (orbCtrl && qualityRef.current) qualityRef.current.sample(currentTime, frameMs);
+
+          // 구슬 모드 · 정지 상태(물리 · 드래그 · 슬라이드 · 선택 없음)에서는 30fps 로 그려 배터리 · 발열 절약
+          // (내부 빛 흐름이 아주 느려서 육안 차이가 없음)
+          const idle =
+            !!orbCtrl &&
+            orbCtrl.phase === 'idle' &&
+            !orbCtrl.physics.isActive &&
+            !isDraggingRef.current &&
+            Math.abs(dragInertiaRef.current) < 0.0001 &&
+            Math.abs(targetRotationYRef.current - rotationYRef.current) < 0.0005 &&
+            !slideAnimRef.current?.active;
+          skipNextRef.current = idle ? !skipNextRef.current : false;
+          if (idle && skipNextRef.current) return;
+
           if (sceneManager) {
             sceneManager.update(currentTime);
             renderer?.render(sceneManager.scene, sceneManager.camera);
+            if (perf.firstFrameMs === null) perf.firstFrameMs = performance.now() - perf.mountedAt;
           }
         };
 
@@ -421,7 +725,36 @@ export const MemoryJarCanvas = forwardRef<MemoryJarCanvasHandle, MemoryJarCanvas
 
           renderer.setSize(newWidth, newHeight);
           sceneManager.resize(newWidth, newHeight);
+          orbCtrlRef.current?.setViewport(newWidth, newHeight, renderer.getPixelRatio());
         };
+
+        // WebGL 컨텍스트 손실(메모리 압박 · 백그라운드 전환 등) → 루프 정지, 복구되면 장면을 다시 만든다
+        const handleContextLost = (ev: Event) => {
+          ev.preventDefault();
+          if (animationFrameId !== null) cancelAnimationFrame(animationFrameId);
+          animationFrameId = null;
+        };
+        const handleContextRestored = () => {
+          setRetryKey((k) => k + 1);
+        };
+        canvas.addEventListener('webglcontextlost', handleContextLost, false);
+        canvas.addEventListener('webglcontextrestored', handleContextRestored, false);
+
+        // 긴 작업(50ms+) 계측 — 프리뷰 HUD 용 (지원 브라우저만)
+        let longTaskObserver: PerformanceObserver | null = null;
+        try {
+          if (typeof PerformanceObserver !== 'undefined' && PerformanceObserver.supportedEntryTypes?.includes('longtask')) {
+            longTaskObserver = new PerformanceObserver((list) => {
+              for (const e of list.getEntries()) {
+                perfRef.current.longTasks += 1;
+                perfRef.current.longTaskMs = Math.max(perfRef.current.longTaskMs, e.duration);
+              }
+            });
+            longTaskObserver.observe({ entryTypes: ['longtask'] });
+          }
+        } catch {
+          longTaskObserver = null;
+        }
 
         resizeObserver = new ResizeObserver(handleResize);
         resizeObserver.observe(container);
@@ -440,11 +773,18 @@ export const MemoryJarCanvas = forwardRef<MemoryJarCanvasHandle, MemoryJarCanvas
         return () => {
           if (animationFrameId !== null) cancelAnimationFrame(animationFrameId);
           resizeObserver?.disconnect();
+          longTaskObserver?.disconnect();
+          canvas.removeEventListener('webglcontextlost', handleContextLost);
+          canvas.removeEventListener('webglcontextrestored', handleContextRestored);
           if (window.DeviceOrientationEvent) {
             window.removeEventListener('deviceorientation', handleDeviceOrientation);
           }
+          disposeOrbController();
           sceneManager?.dispose();
           renderer?.dispose();
+          rendererRef.current = null;
+          sceneManagerRef.current = null;
+          jarGroupRef.current = null;
         };
       } catch (err) {
         console.warn('WebGL init error:', err);
@@ -462,6 +802,10 @@ export const MemoryJarCanvas = forwardRef<MemoryJarCanvasHandle, MemoryJarCanvas
     // 마우스/터치 다운
     const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
       if (selectedPiece || slideAnimRef.current?.active) return; // 모달이 떠있거나 슬라이드 중일 때는 조작 차단
+      const oc = orbCtrlRef.current;
+      if (oc && (oc.phase === 'closing' || oc.phase === 'birth')) return;
+      // 꺼낸 구슬이 있으면 드래그는 병이 아니라 그 구슬을 돌린다
+      dragHeroRef.current = !!oc && (oc.phase === 'opening' || oc.phase === 'open');
       isDraggingRef.current = true;
       setIsInteracting(true);
       dragInertiaRef.current = 0; // 터치 시 즉시 이전 회전 관성 멈춤
@@ -476,8 +820,13 @@ export const MemoryJarCanvas = forwardRef<MemoryJarCanvasHandle, MemoryJarCanvas
       if (selectedPiece) return;
       if (isDraggingRef.current) {
         const dx = e.clientX - lastPointerXRef.current;
+        const dy = e.clientY - lastPointerYRef.current;
         lastPointerXRef.current = e.clientX;
         lastPointerYRef.current = e.clientY;
+        if (dragHeroRef.current) {
+          orbCtrlRef.current?.rotateHero(dx, dy);
+          return;
+        }
 
         const sensitivity = 0.0075;
         targetRotationYRef.current += dx * sensitivity;
@@ -491,6 +840,13 @@ export const MemoryJarCanvas = forwardRef<MemoryJarCanvasHandle, MemoryJarCanvas
       // 드래그 중이 아닐 때는 호버 레이캐스트 감지 (1:1 마우스오버 피드백)
       const canvas = canvasRef.current;
       const sceneManager = sceneManagerRef.current;
+      const oc = orbCtrlRef.current;
+      if (oc && canvas && e.pointerType === 'mouse') {
+        const rect = canvas.getBoundingClientRect();
+        const hit = oc.pick(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+        if (hit >= 0 !== isHoveringWax) setIsHoveringWax(hit >= 0);
+        return;
+      }
       if (!canvas || !sceneManager || waxMeshesRef.current.length === 0) return;
 
       const rect = canvas.getBoundingClientRect();
@@ -538,9 +894,14 @@ export const MemoryJarCanvas = forwardRef<MemoryJarCanvasHandle, MemoryJarCanvas
       const deltaTime = e.timeStamp - pointerDownPosRef.current.time;
 
       // 8px 미만 이동 & 450ms 이하 클릭/탭인 경우에만 1:1 피킹 수행
+      const wasHeroDrag = dragHeroRef.current;
+      dragHeroRef.current = false;
       if (deltaDist < 8 && deltaTime < 450) {
-        dragInertiaRef.current = 0; // 탭 클릭 시에는 관성 회전 방지
-        handleRaycastPick(e.clientX, e.clientY);
+        if (!wasHeroDrag) dragInertiaRef.current = 0; // 탭 클릭 시에는 관성 회전 방지
+        if (orbCtrlRef.current) handleOrbTap(e.clientX, e.clientY, e.timeStamp);
+        else handleRaycastPick(e.clientX, e.clientY);
+      } else if (wasHeroDrag) {
+        dragInertiaRef.current = 0;
       }
 
       try {
@@ -549,6 +910,59 @@ export const MemoryJarCanvas = forwardRef<MemoryJarCanvasHandle, MemoryJarCanvas
     };
 
     const lastPickTimeRef = useRef<number>(0);
+    const dragHeroRef = useRef(false);
+
+    /** 기억구슬 탭: 병 속 구슬 꺼내기 / 꺼낸 구슬 바깥을 탭하면 돌려놓기 */
+    const handleOrbTap = (clientX: number, clientY: number, now: number) => {
+      const oc = orbCtrlRef.current;
+      const canvas = canvasRef.current;
+      if (!oc || !canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      if (oc.phase === 'open' || oc.phase === 'opening') {
+        const hs = oc.heroScreen();
+        const d = Math.hypot(clientX - rect.left - hs.x, clientY - rect.top - hs.y);
+        if (d > hs.r * 1.05) closeOrb();
+        // 구슬 안을 톡 → 담긴 다음 사진으로 (여러 장일 때)
+        else if (oc.hitHero(clientX - rect.left, clientY - rect.top) && oc.nextPhoto(1)) hapticFeedback.light();
+        return;
+      }
+      if (oc.phase !== 'idle') return;
+
+      if (now - lastPickTimeRef.current < 250) return;
+      lastPickTimeRef.current = now;
+      const i = oc.pick(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+      if (i < 0) return;
+      if (oc.select(i)) {
+        hapticFeedback.light();
+        if (optionsRef.current.soundEnabled ?? true) soundEngine.playGlassTink(0.7);
+        const rec = oc.records[i];
+        if (rec && orbRef.current?.scope) pushRecent(orbRef.current.scope, rec.id);
+      }
+    };
+
+    const closeOrb = useCallback(() => {
+      const oc = orbCtrlRef.current;
+      if (!oc) return;
+      oc.close();
+      if (optionsRef.current.soundEnabled ?? true) soundEngine.playGlassTink(0.35);
+    }, []);
+
+    /** 기억 하나 꺼내보기: 열람 가능한 구슬 중 최근에 꺼낸 것은 쉬게 하고 무작위 1개 */
+    useEffect(() => {
+      pickRandomRef.current = () => {
+        const oc = orbCtrlRef.current;
+        if (!oc || oc.phase !== 'idle' || slideAnimRef.current?.active) return false;
+        const scope = orbRef.current?.scope ?? 'preview';
+        const rec = pickMemory(oc.records, loadRecent(scope));
+        if (!rec) return false;
+        const i = oc.indexOf(rec.id);
+        if (!oc.select(i, 450)) return false;
+        pushRecent(scope, rec.id);
+        hapticFeedback.light();
+        if (optionsRef.current.soundEnabled ?? true) soundEngine.playGlassTink(0.5, true);
+        return true;
+      };
+    });
 
     // 정확한 1:1 왁스 조각 레이캐스팅 선택 함수
     const handleRaycastPick = (clientX: number, clientY: number) => {
@@ -654,6 +1068,73 @@ export const MemoryJarCanvas = forwardRef<MemoryJarCanvasHandle, MemoryJarCanvas
           <div className="absolute bottom-4 inset-x-0 mx-auto w-fit pointer-events-none px-4 py-1.5 rounded-full bg-stone-900/50 backdrop-blur-md border border-white/20 text-white/90 text-xs tracking-tight shadow-md transition-opacity duration-300">
             👆 병을 좌우로 돌리고, 원하는 왁스 조각을 눌러보세요
           </div>
+        )}
+
+        {/* ── 기억구슬: 개수 · 기억 하나 꺼내보기 (좌측 상단, 선택 · 탄생 중에는 숨김) ── */}
+        {useOrbs && !webglUnavailable && orbCount > 0 && (
+          <div
+            className="absolute top-4 left-4 z-20 flex items-center gap-1.5 transition-opacity duration-300"
+            style={{
+              opacity: orbPhase === 'idle' ? 1 : 0,
+              pointerEvents: orbPhase === 'idle' ? 'auto' : 'none',
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            onPointerUp={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              data-testid="orb-random"
+              onClick={() => pickRandomRef.current()}
+              className="h-8 pl-2.5 pr-3 rounded-full bg-white/90 border border-stone-200/90 shadow-sm backdrop-blur-md text-[11px] font-serif-warm font-bold text-[#6B1724] flex items-center gap-1 active:scale-95 transition-transform"
+            >
+              <span aria-hidden="true">✧</span>
+              <span>기억 하나 꺼내보기</span>
+            </button>
+            <span
+              className="h-8 px-2.5 rounded-full bg-white/70 border border-stone-200/70 text-[10.5px] text-stone-600 flex items-center"
+              aria-label={`이 병의 기억구슬 ${orbCount}개`}
+            >
+              {orbCount}개
+            </span>
+          </div>
+        )}
+
+        {useOrbs && orbCard && (
+          <OrbMemoryCard
+            record={orbCard.record}
+            visible={orbCard.visible}
+            top={orbCardTop}
+            photoStatus={orbPhoto}
+            photoIndex={orbPhotoIdx}
+            onPhotoStep={(step) => orbCtrlRef.current?.nextPhoto(step)}
+            onClose={closeOrb}
+            onOpenDiary={
+              onOpenDiaryPiece
+                ? () => {
+                    const piece = pieces.find((p) => (p.diaryId || p.id) === orbCard.record.id);
+                    if (!piece) return;
+                    // 일기 화면으로 넘어가기 전에 구슬은 즉시 병으로 (돌아왔을 때 상태가 꼬이지 않게)
+                    orbCtrlRef.current?.resetInteraction();
+                    setOrbCard(null);
+                    onOpenDiaryPiece(piece);
+                  }
+                : undefined
+            }
+          />
+        )}
+
+        {useOrbs && orbPhase === 'birth' && (
+          <button
+            type="button"
+            data-testid="orb-birth-skip"
+            onPointerDown={(e) => e.stopPropagation()}
+            onPointerUp={(e) => e.stopPropagation()}
+            onClick={() => orbCtrlRef.current?.skipBirth()}
+            className="absolute z-30 right-4 px-3 py-1.5 rounded-full bg-white/15 border border-white/30 text-[11px] text-[#FFF4E6] backdrop-blur-md"
+            style={{ bottom: 'max(20px, env(safe-area-inset-bottom))' }}
+          >
+            건너뛰기
+          </button>
         )}
 
         {/* 선택된 왁스 조각 프리뷰 팝업 창 (애니메이션, 날짜 단독 중앙 정렬, 일기 연결) */}
@@ -810,7 +1291,7 @@ const Jar2DFallbackView: React.FC<Jar2DFallbackViewProps> = ({
   };
 
   return (
-    <div className="relative w-full h-full flex flex-col items-center justify-center overflow-hidden p-6">
+    <div data-testid="jar-2d-fallback" className="relative w-full h-full flex flex-col items-center justify-center overflow-hidden p-6">
       {/* 우측 상단 따스한 오후 햇살 은은한 앰비언트 (파티클 제거) */}
       <div className="absolute -top-12 -right-12 w-80 h-80 rounded-full bg-gradient-to-br from-amber-200/25 via-amber-400/10 to-transparent blur-3xl pointer-events-none" />
 

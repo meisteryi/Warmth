@@ -7,6 +7,7 @@ import { DiaryData, WAX_COLORS, WEATHER_STAMPS, isDiaryWrittenByMe } from '@/typ
 import { getRoomDiariesFromFirestore, getCachedRoomDiaries, getOrCreateUserId } from '@/lib/roomService';
 import { WaxPieceData, JarItemStyle, getDefaultJarItemStyle } from './types';
 import { MemoryJarCanvas, MemoryJarCanvasHandle } from './MemoryJarCanvas';
+import { memoryOrbAppOptions } from '@/features/memory-orbs/appOptions';
 import { hapticFeedback } from '@/lib/haptics';
 import { soundEngine } from '@/lib/audio';
 
@@ -473,7 +474,10 @@ export default function MemoryJarView({
   }, [roomDiaries]);
 
   // 현재 선택된 월 인덱스 (기본값: 가장 최신 월)
-  const [selectedMonthIndex, setSelectedMonthIndex] = useState<number>(0);
+  // -1 = 아직 고르지 않음 → 첫 렌더부터 최신 달 (예전엔 0(가장 오래된 달)이 한 프레임 보였다가 바뀌어
+  //  기억구슬이 이전 달 사진을 받거나 최신 달 구슬을 '새 구슬'로 착각해 탄생 연출을 하는 문제가 있었다)
+  const [selectedMonthIndexRaw, setSelectedMonthIndex] = useState<number>(-1);
+  const selectedMonthIndex = selectedMonthIndexRaw < 0 ? Math.max(0, monthJars.length - 1) : selectedMonthIndexRaw;
 
   // monthJars가 갱신될 때 최신 달로 자동 포커스
   useEffect(() => {
@@ -606,6 +610,7 @@ export default function MemoryJarView({
           size: [0.75, 1.03, 1.3][index % 3],
           photoUrl: undefined,
           diary: maskedDiary,
+          sealed: true,
         };
       }
 
@@ -664,6 +669,8 @@ export default function MemoryJarView({
     }),
     [isCorkOpen, itemStyle]
   );
+  // 기억구슬: 운영 설정(C3 확정값 · 기능 스위치 · 썸네일) + 탄생 장부 범위 = 방 코드
+  const orbOptions = useMemo(() => memoryOrbAppOptions(roomCode), [roomCode]);
 
   return (
     <motion.div
@@ -768,6 +775,7 @@ export default function MemoryJarView({
               ref={jarCanvasRef}
               pieces={waxPieces}
               options={jarRenderOptions}
+              orb={orbOptions}
               showInternalShakeButton={false}
               showSunlightBadge={false}
               showHint={false}
