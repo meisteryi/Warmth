@@ -6,6 +6,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import type { BookModel } from '../types';
 import { CASE, layoutYear, layoutGallery, type ShelfLayout, type PlacedBook } from '../layout';
 import { Bookcase } from './bookcase';
+import { perfAcc, perfAdd, perfMark, perfSpan } from '../perf';
 import { BookObject, BookAssets, type BookLabels } from './bookMesh';
 import { setMaxAnisotropy, disposeSharedTextures, getSheetTexture, type TitlePageInfo } from './textures';
 import { ReadingSession, type ReadingEvent, type ReadingInput } from './readingSession';
@@ -169,7 +170,7 @@ export class BookshelfScene {
     try {
       const pm = new THREE.PMREMGenerator(r);
       const room = new RoomEnvironment();
-      this.envRT = pm.fromScene(room, 0.035);
+      this.envRT = perfSpan('scene.envmap', () => pm.fromScene(room, 0.035));
       room.dispose();
       pm.dispose();
       this.scene.environment = this.envRT.texture;
@@ -222,18 +223,25 @@ export class BookshelfScene {
   }
 
   private build(layout: ShelfLayout, models: BookModel[], plateText: string, displayLabel: string | null) {
+    perfSpan(`shelf.build(${models.length})`, () => this.buildRaw(layout, models, plateText, displayLabel));
+    this.firstFramePending = true;
+  }
+
+  private firstFramePending = false;
+
+  private buildRaw(layout: ShelfLayout, models: BookModel[], plateText: string, displayLabel: string | null) {
     this.clearBooks();
     this.bookcase?.dispose();
     this.layout = layout;
     this.models = models;
-    this.bookcase = new Bookcase(layout, { plateText, envIntensity: 1, displayLabel });
+    this.bookcase = perfSpan('shelf.bookcase', () => new Bookcase(layout, { plateText, envIntensity: 1, displayLabel }));
     this.scene.add(this.bookcase.group);
     const byId = new Map(models.map((m) => [m.id, m]));
     const shadows: { x: number; y: number; z: number; w: number; d: number }[] = [];
     for (const pb of layout.books) {
       const m = byId.get(pb.id);
       if (!m) continue;
-      const bo = new BookObject(m, this.assets, this.opts.labels(m));
+      const bo = perfAcc('book.create', () => new BookObject(m, this.assets, this.opts.labels(m)));
       this.placeHome(bo, pb);
       bo.root.position.copy(bo.home.position);
       bo.root.quaternion.copy(bo.home.quaternion);
@@ -599,7 +607,8 @@ export class BookshelfScene {
     this.selectedId = id;
     this.turn = this.turnTarget = 0;
     this.opts.onEvent({ type: 'picked', id });
-    bo.setDetail('hero');
+    perfMark('select.start');
+    perfSpan('select.heroTex', () => bo.setDetail('hero'));
     // 1) 살짝 눌림 → 2) 앞으로 빠져나옴 → 3) 표지가 보이는 자리로
     const p0 = bo.root.position.clone();
     const q0 = bo.root.quaternion.clone();
@@ -624,6 +633,7 @@ export class BookshelfScene {
       }, () => {
         this.state = 'presented';
         this.selecting = false;
+        perfMark('select.presented');
         this.opts.onEvent({ type: 'presented', id });
         // 꺼내는 도중 들어온 '되돌리기'는 버리지 않고 이어서 처리
         if (this.pendingReturn) {
@@ -742,7 +752,7 @@ export class BookshelfScene {
     this.turn = this.turnTarget = 0;
     // 글자가 선명하도록 읽는 동안만 화소 밀도를 올린다 (최대 3)
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 3));
-    const rs = new ReadingSession(
+    const rs = perfSpan('read.session', () => new ReadingSession(
       {
         camera: this.camera,
         canvas: this.canvas,
@@ -757,12 +767,12 @@ export class BookshelfScene {
       },
       bo,
       input
-    );
+    ));
     this.reading = rs;
     // 배경: 가운데가 은은히 밝은 어둠으로 (책장은 다 가려진 뒤 그리지 않음)
     const far = Math.max(rs.fitDist('spread'), this.presentPose(bo, 'open').dist) * 1.5 + 0.4;
     this.showDim(true, bo, 1, far, 900);
-    rs.open(startPage);
+    perfSpan('read.open', () => rs.open(startPage));
     return true;
   }
 
@@ -977,6 +987,12 @@ export class BookshelfScene {
     const t0 = performance.now();
     this.renderer.render(this.scene, this.camera);
     this.lastFrameMs = performance.now() - t0;
+    if (this.firstFramePending) {
+      this.firstFramePending = false;
+      perfAdd('render.firstFrame', this.lastFrameMs);
+      perfMark('shelf.firstFrame');
+    }
+    perfAdd(`frame.${this.state}`, this.lastFrameMs);
     this.frames.push(now);
     while (this.frames.length && now - this.frames[0] > 1000) this.frames.shift();
     this.needsRender = false;

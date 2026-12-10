@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import type { PaginatedBook } from '../reader/types';
 import type { BookDesign } from '../designs';
 import type { BookKind } from '../types';
+import { perfAcc } from '../perf';
 import { renderPageCanvas, renderPastedown, photoSrcsOf, type PageTheme, type PhotoStore } from './pageRender';
 
 export const TIERS = [640, 896, 1152, 1344, 1536, 1792, 2048];
@@ -57,6 +58,10 @@ export class PageTextures {
   }
 
   private draw(q: number, tier: number): HTMLCanvasElement {
+    return perfAcc(`page.draw.${tier}`, () => this.drawRaw(q, tier));
+  }
+
+  private drawRaw(q: number, tier: number): HTMLCanvasElement {
     const b = this.o.book;
     this.renders++;
     if (q < 0 || q >= b.pages.length) {

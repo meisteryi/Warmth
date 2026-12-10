@@ -82,13 +82,15 @@ export function useShelfPreview(nowMs: number, viewer: 'A' | 'B', live: LiveSour
   const copy = getShelfCopy(lang);
   const coupleId = COUPLES[state?.couple ?? 'A'].id;
   const anchor = state ? state.anchors[anchorKey(state)] : undefined;
+  const clockReady = nowMs > 0;
 
   const scenarioRecords: PreviewShelfRecord[] = useMemo(() => {
     if (!state || state.scenario === 'live') return [];
+    if (!anchor && !clockReady) return [];
     const a = anchor ?? { month: getKstMonthKey(nowMs), day: anchorDayOf(nowMs) };
     return generateScenario(state.scenario, a.month, a.day, coupleId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state?.scenario, anchor?.month, anchor?.day, coupleId]);
+  }, [state?.scenario, anchor?.month, anchor?.day, coupleId, clockReady]);
 
   const removed = useMemo(() => new Set(state?.removed ?? []), [state?.removed]);
   const rawList: PreviewShelfRecord[] = useMemo(() => (state ? [...scenarioRecords, ...state.extra].filter((r) => !removed.has(r.id)) : []), [state, scenarioRecords, removed]);
@@ -234,10 +236,11 @@ export function useShelfPreview(nowMs: number, viewer: 'A' | 'B', live: LiveSour
 
   // 첫 진입: 기본 시나리오 anchor·seen 초기화
   useEffect(() => {
-    if (!state || state.anchors[anchorKey(state)]) return;
+    // 가상 시계가 아직 준비되지 않았으면(nowMs=0) 1970년 달을 기준으로 잡지 않도록 기다린다
+    if (!state || nowMs <= 0 || state.anchors[anchorKey(state)]) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     chooseScenario(state.scenario);
-  }, [state, chooseScenario]);
+  }, [state, chooseScenario, nowMs]);
 
   return { state, update, records, readerRecords, getBookContent, jarDiaries, seen, coupleId, lang, copy, chooseScenario, chooseCouple, addRecord, addLateRecord, removeLatest, setReadPos, markSeen, reset };
 }

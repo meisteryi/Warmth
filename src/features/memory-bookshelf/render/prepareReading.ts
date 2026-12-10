@@ -2,6 +2,7 @@
  * 책을 펼치기 전 준비: 글꼴 불러오기 → 사진 비율 확인 → 브라우저 글자 폭으로 조판
  * (봉인 경계는 이미 content 단계에서 끝났다 — 여기서는 받은 것만 다룬다)
  */
+import { perfAdd, perfSpan } from '../perf';
 import type { BookContent, PaginatedBook, ContentBlock } from '../reader/types';
 import { paginateBook } from '../reader/paginate';
 import { getReaderCopy } from '../reader/readerCopy';
@@ -63,10 +64,11 @@ export async function prepareReading(model: BookModel, content: BookContent, pag
   ].join('');
   const photos = new PhotoStore();
   const allPhotos = content.records.flatMap((r) => r.blocks.flatMap((b) => (b.t === 'photos' ? b.photos : [])));
-  await Promise.all([ensureReaderFonts(sample), photos.fillAspects(allPhotos)]);
+  const t0 = performance.now();
+  await Promise.all([ensureReaderFonts(sample).then(() => perfAdd('read.fonts', performance.now() - t0)), photos.fillAspects(allPhotos).then(() => perfAdd('read.photoAspects', performance.now() - t0))]);
   const pageW = 1000;
   const pageH = Math.round(pageW / pageAspect);
-  const book = paginateBook(content, { pageW, pageH, measure: canvasMeasurer(), copy });
+  const book = perfSpan('read.paginate', () => paginateBook(content, { pageW, pageH, measure: canvasMeasurer(), copy }));
   const design = DESIGN_BY_ID[model.designId];
   const input: ReadingInput = {
     book,

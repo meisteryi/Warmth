@@ -16,6 +16,7 @@ import { getReaderCopy } from '../reader/readerCopy';
 import type { ReadingState } from '../render/readingSession';
 import type { PreparedBook } from '../render/prepareReading';
 import BookReaderOverlay from './BookReaderOverlay';
+import { perfMark } from '../perf';
 import FallbackReader from './FallbackReader';
 
 export interface BookshelfApi {
@@ -165,8 +166,11 @@ export default function BookshelfView(p: BookshelfViewProps) {
     let scene: BookshelfScene | null = null;
     (async () => {
       try {
+        perfMark('view.mount');
         const [{ BookshelfScene }, { ensureBookFonts }] = await Promise.all([import('../render/BookshelfScene'), import('../render/textures')]);
+        perfMark('view.chunks');
         await ensureBookFonts();
+        perfMark('view.fonts');
         if (disposed) return;
         scene = new BookshelfScene(canvas, {
           labels: (b) => ({ kindLabel: labelsRef.current.c.kind(b.kind), lang: labelsRef.current.lang }),
@@ -193,6 +197,7 @@ export default function BookshelfView(p: BookshelfViewProps) {
           readingInsets: () => insetsRef.current,
         });
         sceneRef.current = scene;
+        perfMark('view.sceneReady');
         setReady(true);
       } catch (err) {
         console.warn('[bookshelf] WebGL init failed', err);
@@ -349,8 +354,11 @@ export default function BookshelfView(p: BookshelfViewProps) {
       preparingRef.current = true;
       setPreparing(true);
       try {
+        perfMark('read.request');
         const { prepareReading } = await import('../render/prepareReading');
+        perfMark('read.chunk');
         const prepared = await prepareReading(model, content, s.pageAspectOf(id) ?? 0.65);
+        perfMark('read.prepared');
         const s2 = sceneRef.current;
         if (!s2 || s2.selectedId !== id || (s2.state !== 'presented' && s2.state !== 'open')) return;
         measureInsets();
@@ -359,6 +367,7 @@ export default function BookshelfView(p: BookshelfViewProps) {
         const target = recordId ? prepared.book.toc.find((t) => t.recordId === recordId)?.page ?? null : null;
         const saved = p.readingPosition?.(id) ?? null;
         if (s2.beginReading(prepared.input, target)) {
+          perfMark('read.begun');
           setPhase('reading');
           soundEngine.playPaperRustle();
           hapticFeedback.light();

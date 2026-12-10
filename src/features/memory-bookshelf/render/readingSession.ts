@@ -8,6 +8,7 @@
  * - 확대: 두 손가락 · ctrl+휠. 확대한 채로도 탭으로 넘길 수 있다.
  * 사진 · 링크 · 차례 항목은 쪽 좌표로 hit 판정해 UI 로 넘긴다.
  */
+import { perfMark } from '../perf';
 import * as THREE from 'three';
 import type { BookObject } from './bookMesh';
 import { ReadingRig } from './readingRig';
@@ -326,6 +327,7 @@ export class ReadingSession {
       this.rig.setMorph(1);
       this.rig.setLeftOnCover(false);
       this.applyView();
+      perfMark('read.opened');
       this.host.emit({ type: 'readingOpened' });
       if (this.single) {
         this.animate('focusDelay', 380, (t) => t, () => undefined, () => this.setFocus(this.lastSide, 640));

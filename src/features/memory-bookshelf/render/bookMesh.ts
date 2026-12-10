@@ -9,6 +9,7 @@ import type { BookDesign } from '../designs';
 import { DESIGN_BY_ID } from '../designs';
 import type { BookModel } from '../types';
 import { bookDepthOf } from '../layout';
+import { perfAcc } from '../perf';
 import { bandPositions, type CoverTitle, type SpineInfo } from './patterns';
 import {
   makeCoverSurface,
@@ -91,7 +92,7 @@ export class BookAssets {
     const key = `${which}:${d.id}`;
     let m = this.mats.get(key) as THREE.MeshStandardMaterial | undefined;
     if (!m) {
-      const tex = which === 'front' ? makeCoverSurface(d, null, 160, 0.37) : makeBackSurface(d, 160, 0.61);
+      const tex = perfAcc('tex.sharedCover', () => (which === 'front' ? makeCoverSurface(d, null, 160, 0.37) : makeBackSurface(d, 160, 0.61)));
       this.surfaces.set(key, tex);
       this.textureBytes += tex.bytes;
       m = this.surfaceMaterial(tex, d, 'cover');
@@ -453,16 +454,16 @@ export class BookObject {
     const bands = d.spineLayout === 'bands' || d.spineLayout === 'celestial' ? bandPositions(d.bands) : [];
 
     // 책등
-    const sg = spineGeometry(dm, d.spineLayout === 'bands' ? bands : []);
+    const sg = perfAcc('geom.spine', () => spineGeometry(dm, d.spineLayout === 'bands' ? bands : []));
     this.ownGeoms.push(sg);
-    this.spineSurface = this.makeSpine(512);
+    this.spineSurface = perfAcc('tex.spine', () => this.makeSpine(512));
     this.ownSurfaces.push(this.spineSurface);
     this.spineMat = assets.surfaceMaterial(this.spineSurface, d, 'spine');
     this.spine = new THREE.Mesh(sg, this.spineMat);
 
     // 표지판
-    const fg = boardGeometry(dm, d, 1);
-    const bg = boardGeometry(dm, d, -1);
+    const fg = perfAcc('geom.board', () => boardGeometry(dm, d, 1));
+    const bg = perfAcc('geom.board', () => boardGeometry(dm, d, -1));
     this.ownGeoms.push(fg, bg);
     this.front = new THREE.Mesh(fg, assets.sharedCover(d, 'front'));
     const back = new THREE.Mesh(bg, assets.sharedCover(d, 'back'));
@@ -472,7 +473,7 @@ export class BookObject {
     this.frontPivot.add(this.front);
 
     // 종이
-    const pg = pageBlockGeometry(dm);
+    const pg = perfAcc('geom.pages', () => pageBlockGeometry(dm));
     this.ownGeoms.push(pg);
     const pages = new THREE.Mesh(pg, assets.pageMaterial(d));
     this.pages = pages;

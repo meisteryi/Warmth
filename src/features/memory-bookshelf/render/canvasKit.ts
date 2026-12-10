@@ -5,6 +5,7 @@
  */
 import { FOIL_COLORS, type Foil } from '../designs';
 import { mulberry32 } from '../random';
+import { perfAdd } from '../perf';
 
 export type Ctx = CanvasRenderingContext2D;
 
@@ -92,6 +93,7 @@ export function paintBase(
   base: string,
   opts: { seed: number; roughness: number; wear?: number; marble?: [string, string, string] }
 ) {
+  const tPB = performance.now();
   const img = color.createImageData(w, h);
   const om = orm.createImageData(w, h);
   const [br, bg, bb] = hexToRgb(base);
@@ -183,6 +185,7 @@ export function paintBase(
   }
   color.putImageData(img, 0, 0);
   orm.putImageData(om, 0, 0);
+  perfAdd(`paintBase.${kind}`, performance.now() - tPB);
 }
 
 // ── Painter ─────────────────────────────────────────────────
