@@ -6,6 +6,8 @@
 import { FOIL_COLORS, type Foil } from '../designs';
 import { mulberry32 } from '../random';
 import { perfAdd } from '../perf';
+import { paintBasePixels, hexToRgb, type BaseKind, type BaseSpec } from './basePaint';
+import { takeBase } from './basePool';
 
 export type Ctx = CanvasRenderingContext2D;
 
@@ -17,45 +19,18 @@ export function makeCanvas(w: number, h: number): { canvas: HTMLCanvasElement; c
   return { canvas, ctx };
 }
 
-// ── 노이즈 ───────────────────────────────────────────────────
-function hash2(x: number, y: number, s: number) {
-  let h = (x * 374761393 + y * 668265263 + s * 2147483647) | 0;
-  h = Math.imul(h ^ (h >>> 13), 1274126177);
-  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-}
-const fade = (t: number) => t * t * (3 - 2 * t);
-export function valueNoise(x: number, y: number, seed = 0, period = 0): number {
-  const xi = Math.floor(x);
-  const yi = Math.floor(y);
-  const xf = x - xi;
-  const yf = y - yi;
-  const w = (a: number) => (period ? ((a % period) + period) % period : a);
-  const a = hash2(w(xi), w(yi), seed);
-  const b = hash2(w(xi + 1), w(yi), seed);
-  const c = hash2(w(xi), w(yi + 1), seed);
-  const d = hash2(w(xi + 1), w(yi + 1), seed);
-  const u = fade(xf);
-  const v = fade(yf);
-  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
-}
-export function fbm(x: number, y: number, oct = 4, seed = 0, period = 0): number {
-  let s = 0;
-  let amp = 0.5;
-  let f = 1;
-  for (let i = 0; i < oct; i++) {
-    s += amp * valueNoise(x * f, y * f, seed + i * 17, period ? period * f : 0);
-    f *= 2;
-    amp *= 0.5;
-  }
-  return s / (1 - Math.pow(0.5, oct));
+/** 버려지는 재질 캔버스 대신 쓰는 1×1 캔버스 (Painter 는 재질 캔버스를 읽지 않는다) */
+let sink: Ctx | null = null;
+export function sinkCtx(): Ctx {
+  if (!sink) sink = makeCanvas(1, 1).ctx;
+  return sink;
 }
 
+// ── 노이즈 (basePaint 와 같은 구현) ──────────────────────────
+export { valueNoise, fbm } from './basePaint';
+
 // ── 색 ───────────────────────────────────────────────────────
-export function hexToRgb(hex: string): [number, number, number] {
-  const h = hex.replace('#', '');
-  const n = parseInt(h.length === 3 ? h.split('').map((c) => c + c).join('') : h, 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
+export { hexToRgb };
 export const rgb = (r: number, g: number, b: number, a = 1) => `rgba(${r | 0},${g | 0},${b | 0},${a})`;
 export function shade(hex: string, k: number, alpha = 1): string {
   const [r, g, b] = hexToRgb(hex);
@@ -81,9 +56,30 @@ export function mixHex(a: string, b: string, t: number): string {
 }
 
 // ── 바탕 재질 ────────────────────────────────────────────────
-export type BaseKind = 'leather' | 'cloth' | 'paper' | 'marbled' | 'printed';
+export type { BaseKind, BaseSpec };
 
-/** 재질 바탕을 픽셀 단위로 칠한다 (색 얼룩 + 미세 결 + 가장자리 손때) */
+export function baseSpec(
+  w: number,
+  h: number,
+  kind: BaseKind,
+  base: string,
+  opts: { seed: number; roughness: number; wear?: number; marble?: [string, string, string]; noOrm?: boolean }
+): BaseSpec {
+  return { w: Math.max(1, Math.round(w)), h: Math.max(1, Math.round(h)), kind, base, seed: opts.seed, roughness: opts.roughness, wear: opts.wear, marble: opts.marble, noOrm: opts.noOrm };
+}
+
+/** 재질 바탕을 칠한다 (색 얼룩 + 미세 결 + 가장자리 손때). 워커가 미리 계산해 두었으면 그 결과를 쓴다 */
+export function paintBaseSpec(color: Ctx, orm: Ctx | null, spec: BaseSpec) {
+  const t0 = performance.now();
+  const pre = takeBase(spec);
+  const px = pre ?? paintBasePixels(spec);
+  const { w, h } = spec;
+  color.putImageData(new ImageData(px.color as Uint8ClampedArray<ArrayBuffer>, w, h), 0, 0);
+  if (orm && px.orm) orm.putImageData(new ImageData(px.orm as Uint8ClampedArray<ArrayBuffer>, w, h), 0, 0);
+  perfAdd(pre ? `paintBase.pre.${spec.kind}` : `paintBase.${spec.kind}`, performance.now() - t0);
+}
+
+/** (예전 호출 형태) */
 export function paintBase(
   color: Ctx,
   orm: Ctx,
@@ -93,99 +89,7 @@ export function paintBase(
   base: string,
   opts: { seed: number; roughness: number; wear?: number; marble?: [string, string, string] }
 ) {
-  const tPB = performance.now();
-  const img = color.createImageData(w, h);
-  const om = orm.createImageData(w, h);
-  const [br, bg, bb] = hexToRgb(base);
-  const seed = opts.seed;
-  const wear = opts.wear ?? 0.5;
-  const sc = 64 / Math.max(w, h);
-  const marble = opts.marble ? opts.marble.map(hexToRgb) : null;
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const i = (y * w + x) * 4;
-      let r = br;
-      let g = bg;
-      let b = bb;
-      let rough = opts.roughness;
-      if (kind === 'marbled' && marble) {
-        // 빗질 대리석(comb marbling): 도메인 워핑한 물결 띠
-        const nx = x * sc * 0.9;
-        const ny = y * sc * 0.9;
-        const wx = fbm(nx * 0.7, ny * 0.7, 4, seed) * 6;
-        const wy = fbm(nx * 0.7 + 9, ny * 0.7 + 3, 4, seed + 5) * 6;
-        const band = Math.sin((nx + wx) * 1.4 + Math.sin((ny + wy) * 0.9) * 2.2);
-        const vein = Math.abs(Math.sin((nx * 0.6 + wy) * 3.1 + (ny + wx) * 0.4));
-        const t = band * 0.5 + 0.5;
-        const c0 = marble[0];
-        const c1 = marble[1];
-        const c2 = marble[2];
-        const m1 = t < 0.5 ? t * 2 : 1;
-        r = c0[0] + (c2[0] - c0[0]) * (t > 0.5 ? (t - 0.5) * 2 : 0);
-        g = c0[1] + (c2[1] - c0[1]) * (t > 0.5 ? (t - 0.5) * 2 : 0);
-        b = c0[2] + (c2[2] - c0[2]) * (t > 0.5 ? (t - 0.5) * 2 : 0);
-        if (vein < 0.12) {
-          const k = 1 - vein / 0.12;
-          r += (c1[0] - r) * k * 0.9;
-          g += (c1[1] - g) * k * 0.9;
-          b += (c1[2] - b) * k * 0.9;
-        }
-        const speck = valueNoise(x * 0.9, y * 0.9, seed + 77);
-        if (speck > 0.93) {
-          r = c1[0];
-          g = c1[1];
-          b = c1[2];
-        }
-        void m1;
-        rough = 0.55;
-      } else {
-        const blot = fbm(x * sc * 1.6, y * sc * 1.6, 4, seed) - 0.5; // 얼룩
-        let detail = 0;
-        if (kind === 'leather') {
-          // 가죽 모공 + 주름
-          const pore = valueNoise(x * 0.55, y * 0.55, seed + 3);
-          const crease = Math.abs(fbm(x * sc * 5, y * sc * 5, 3, seed + 9) - 0.5);
-          detail = (pore > 0.82 ? -0.06 : 0) + (crease < 0.035 ? -0.05 : 0) + (valueNoise(x * 0.25, y * 0.25, seed + 4) - 0.5) * 0.05;
-          rough = opts.roughness + blot * 0.25;
-        } else if (kind === 'cloth' || kind === 'printed') {
-          // 직조: 가로·세로 실이 엇갈리는 결
-          const wx = (x % 4) < 2 ? 1 : 0;
-          const wy = (y % 4) < 2 ? 1 : 0;
-          detail = (wx ^ wy ? 0.035 : -0.035) + (valueNoise(x * 0.5, y * 0.08, seed + 6) - 0.5) * 0.08 + (valueNoise(x * 0.08, y * 0.5, seed + 7) - 0.5) * 0.06;
-          rough = opts.roughness;
-        } else {
-          detail = (valueNoise(x * 0.4, y * 0.4, seed + 2) - 0.5) * 0.04;
-        }
-        const k = blot * 0.16 + detail;
-        r = br * (1 + k);
-        g = bg * (1 + k);
-        b = bb * (1 + k);
-      }
-      // 가장자리 손때 · 모서리 마모 (아주 은은하게)
-      const ex = Math.min(x, w - 1 - x) / w;
-      const ey = Math.min(y, h - 1 - y) / h;
-      const edge = Math.min(ex, ey);
-      const corner = Math.min(1, Math.hypot(Math.min(x, w - x) / w, Math.min(y, h - y) / h) * 9);
-      let dark = edge < 0.03 ? (0.03 - edge) / 0.03 : 0;
-      dark = dark * 0.22 * wear + (1 - corner) * 0.12 * wear;
-      // 모서리 스침 (밝게 해진 가죽)
-      const scuff = (1 - corner) * (valueNoise(x * 0.35, y * 0.35, seed + 11) > 0.55 ? 0.18 : 0) * wear;
-      r = r * (1 - dark) + (255 - r) * scuff * 0.5;
-      g = g * (1 - dark) + (255 - g) * scuff * 0.45;
-      b = b * (1 - dark) + (255 - b) * scuff * 0.4;
-      img.data[i] = Math.max(0, Math.min(255, r));
-      img.data[i + 1] = Math.max(0, Math.min(255, g));
-      img.data[i + 2] = Math.max(0, Math.min(255, b));
-      img.data[i + 3] = 255;
-      om.data[i] = 255;
-      om.data[i + 1] = Math.max(0, Math.min(255, rough * 255));
-      om.data[i + 2] = 0;
-      om.data[i + 3] = 255;
-    }
-  }
-  color.putImageData(img, 0, 0);
-  orm.putImageData(om, 0, 0);
-  perfAdd(`paintBase.${kind}`, performance.now() - tPB);
+  paintBaseSpec(color, orm, baseSpec(w, h, kind, base, opts));
 }
 
 // ── Painter ─────────────────────────────────────────────────

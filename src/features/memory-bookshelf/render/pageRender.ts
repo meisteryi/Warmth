@@ -11,7 +11,8 @@ import { FOIL_COLORS } from '../designs';
 import type { BookKind } from '../types';
 import type { FontRole, InkTone, PageItem, ReaderPage, ReaderPhoto } from '../reader/types';
 import { ROLE_SPECS, cssFont } from '../reader/fonts';
-import { makeCanvas, paintBase, Painter, mixHex, isLightColor, fleuron, star, leaf, heart, snowflake, roundRect, flower, hexToRgb, type Ctx } from './canvasKit';
+import { prewarmBases, hasBase } from './basePool';
+import { makeCanvas, sinkCtx, paintBaseSpec, baseSpec, type BaseSpec, Painter, mixHex, isLightColor, fleuron, star, leaf, heart, snowflake, roundRect, flower, hexToRgb, type Ctx } from './canvasKit';
 import { drawKindSymbol } from './patterns';
 import { mulberry32, hashString } from '../random';
 
@@ -268,14 +269,62 @@ export function photoSrcsOf(page: ReaderPage): string[] {
 
 // ── 종이 바탕 (해상도별로 한 장씩 만들어 재사용) ──────────────
 const paperCache = new Map<string, HTMLCanvasElement>();
-function paperBase(w: number, h: number, paper: string): HTMLCanvasElement {
+export function paperBaseSpec(w: number, h: number, paper: string): BaseSpec {
+  return baseSpec(w, h, 'paper', paper, { seed: 913, roughness: 0.9, wear: 0.08, noOrm: true });
+}
+
+export function hasPaperBase(w: number, h: number, paper: string) {
+  return paperCache.has(`${w}x${h}:${paper}`);
+}
+
+/** 종이 바탕을 워커로 미리 (쪽을 그리기 전에) */
+export function prewarmPaper(w: number, h: number, paper: string, urgent = false): Promise<void> {
+  if (paperCache.has(`${w}x${h}:${paper}`)) return Promise.resolve();
+  return prewarmBases([paperBaseSpec(w, h, paper)], urgent);
+}
+
+/** 정확한 해상도의 종이가 준비되면 알림 (임시로 늘린 종이를 쓴 쪽을 다시 그리도록) */
+const paperListeners = new Set<() => void>();
+export function onPaperReady(cb: () => void) {
+  paperListeners.add(cb);
+  return () => paperListeners.delete(cb);
+}
+
+/**
+ * 종이 바탕: 같은 해상도가 있으면 그대로, 워커가 계산해 두었으면 그것으로.
+ * 둘 다 없고 다른 해상도의 같은 종이가 있으면 그것을 늘려 잠시 쓰고(쪽 넘김이 멈추지 않게) 정확한 것은 워커에 맡긴다.
+ */
+function paperBase(w: number, h: number, paper: string, allowApprox = true): { canvas: HTMLCanvasElement; exact: boolean } {
   const key = `${w}x${h}:${paper}`;
   const hit = paperCache.get(key);
-  if (hit) return hit;
-  if (paperCache.size > 4) paperCache.clear();
+  if (hit) {
+    // 최근 사용 순서 유지
+    paperCache.delete(key);
+    paperCache.set(key, hit);
+    return { canvas: hit, exact: true };
+  }
+  const spec = paperBaseSpec(w, h, paper);
+  if (allowApprox && !hasBase(spec)) {
+    let near: HTMLCanvasElement | null = null;
+    for (const [k, c] of paperCache) {
+      if (!k.endsWith(`:${paper}`)) continue;
+      if (Math.abs(c.width / c.height - w / h) > 0.02) continue;
+      if (!near || Math.abs(c.width - w) < Math.abs(near.width - w)) near = c;
+    }
+    if (near) {
+      const A = makeCanvas(w, h);
+      A.ctx.imageSmoothingQuality = 'high';
+      A.ctx.drawImage(near, 0, 0, w, h);
+      void prewarmBases([spec]).then(() => {
+        // 실제 교체는 쪽을 다시 그릴 때(한가할 때) — 여기서는 알리기만
+        if (hasBase(spec)) for (const cb of paperListeners) cb();
+      });
+      return { canvas: A.canvas, exact: false };
+    }
+  }
+  if (paperCache.size >= 4) paperCache.delete(paperCache.keys().next().value as string);
   const C = makeCanvas(w, h);
-  const M = makeCanvas(8, 8);
-  paintBase(C.ctx, M.ctx, w, h, 'paper', paper, { seed: 913, roughness: 0.9, wear: 0.08 });
+  paintBaseSpec(C.ctx, null, spec);
   // 얼룩은 아주 옅게만 남긴다 (글자 대비 우선)
   C.ctx.globalAlpha = 0.72;
   C.ctx.fillStyle = paper;
@@ -299,7 +348,7 @@ function paperBase(w: number, h: number, paper: string): HTMLCanvasElement {
     ctx.stroke();
   }
   paperCache.set(key, C.canvas);
-  return C.canvas;
+  return { canvas: C.canvas, exact: true };
 }
 
 /** 가장자리 음영 · 제본선 그림자 (gutter: 'left' = 오른쪽 쪽의 안쪽) */
@@ -675,15 +724,16 @@ export function renderPageCanvas(page: ReaderPage, th: PageTheme, o: RenderPageO
   const w = Math.round(o.widthPx);
   const h = Math.round(o.pageH * k);
   const { canvas, ctx } = makeCanvas(w, h);
-  ctx.drawImage(paperBase(w, h, th.paper), 0, 0);
+  const pb = paperBase(w, h, th.paper);
+  ctx.drawImage(pb.canvas, 0, 0);
+  if (!pb.exact) (canvas as HTMLCanvasElement & { approxPaper?: boolean }).approxPaper = true;
   const gutter = page.side === 'recto' ? 'left' : 'right';
   paperShading(ctx, w, h, gutter);
   if (page.role !== 'blank') drawBorder(ctx, th, w, h, k, gutter);
   let painterObj: Painter | null = null;
   const painter = () => {
     if (!painterObj) {
-      const M = makeCanvas(w, h);
-      painterObj = new Painter(ctx, M.ctx, w, h, th.design.foil, 0.5, k * 2);
+      painterObj = new Painter(ctx, sinkCtx(), w, h, th.design.foil, 0.5, k * 2);
       painterObj.lightBase = true;
     }
     return painterObj;
@@ -720,15 +770,60 @@ export function renderPageCanvas(page: ReaderPage, th: PageTheme, o: RenderPageO
   return canvas;
 }
 
+export function pastedownBaseSpec(d: BookDesign, widthPx: number, aspect: number, seed: number, side: 'front' | 'back'): BaseSpec {
+  const w = Math.round(widthPx);
+  const h = Math.round(widthPx / aspect);
+  const paper = '#E8DCC3';
+  const marble = d.marble.map((c, i) => mixHex(c, paper, i === 1 ? 0.35 : 0.5)) as [string, string, string];
+  return baseSpec(w, h, 'marbled', mixHex(d.base, paper, 0.55), { seed: Math.floor(seed * 999) + (side === 'front' ? 31 : 57), roughness: 0.8, wear: 0.1, marble, noOrm: true });
+}
+
 /** 표지 안쪽 면지 (디자인별 대리석 종이 + 작은 장서표) */
+const pastedownCache = new Map<string, HTMLCanvasElement>();
+/**
+ * 면지: 같은 책·같은 해상도는 다시 그리지 않는다.
+ * 대리석 무늬가 아직 워커에서 오지 않았으면, 같은 면지의 다른 해상도(없으면 작은 해상도)를 늘려 잠시 쓰고
+ * 정확한 것은 워커에 맡긴다 — 펼친 직후 · 넘기는 중에 무거운 계산으로 멈추지 않게.
+ */
 export function renderPastedown(d: BookDesign, kind: BookKind, widthPx: number, aspect: number, seed: number, side: 'front' | 'back', label: string | null): HTMLCanvasElement {
   const w = Math.round(widthPx);
   const h = Math.round(widthPx / aspect);
+  const id = `${d.id}|${seed}|${side}|${label ?? ''}|${aspect.toFixed(4)}`;
+  const key = `${id}|${w}`;
+  const hit = pastedownCache.get(key);
+  if (hit) {
+    pastedownCache.delete(key);
+    pastedownCache.set(key, hit);
+    return hit;
+  }
+  const spec = pastedownBaseSpec(d, widthPx, aspect, seed, side);
+  if (!hasBase(spec) && w > 400) {
+    let near: HTMLCanvasElement | null = null;
+    for (const [k, c] of pastedownCache) {
+      if (!k.startsWith(`${id}|`)) continue;
+      if (!near || Math.abs(c.width - w) < Math.abs(near.width - w)) near = c;
+    }
+    if (!near) near = renderPastedown(d, kind, 384, aspect, seed, side, label);
+    const A = makeCanvas(w, h);
+    A.ctx.imageSmoothingQuality = 'high';
+    A.ctx.drawImage(near, 0, 0, w, h);
+    (A.canvas as HTMLCanvasElement & { approxPaper?: boolean }).approxPaper = true;
+    void prewarmBases([spec]).then(() => {
+      if (hasBase(spec)) for (const cb of paperListeners) cb();
+    });
+    return A.canvas;
+  }
+  const out = drawPastedown(d, kind, w, h, spec, side, label);
+  // 캐시에 두는 캔버스는 GPU 로 올린 뒤에도 비우지 않는다
+  (out as HTMLCanvasElement & { keep?: boolean }).keep = true;
+  if (pastedownCache.size >= 3) pastedownCache.delete(pastedownCache.keys().next().value as string);
+  pastedownCache.set(key, out);
+  return out;
+}
+
+function drawPastedown(d: BookDesign, kind: BookKind, w: number, h: number, spec: BaseSpec, side: 'front' | 'back', label: string | null): HTMLCanvasElement {
   const C = makeCanvas(w, h);
-  const M = makeCanvas(w, h);
-  const paper = '#E8DCC3';
-  const marble = d.marble.map((c, i) => mixHex(c, paper, i === 1 ? 0.35 : 0.5)) as [string, string, string];
-  paintBase(C.ctx, M.ctx, w, h, 'marbled', mixHex(d.base, paper, 0.55), { seed: Math.floor(seed * 999) + (side === 'front' ? 31 : 57), roughness: 0.8, wear: 0.1, marble });
+  paintBaseSpec(C.ctx, null, spec);
   if (side === 'front' && label) {
     // 장서표 (Ex Libris)
     const ctx = C.ctx;
@@ -746,7 +841,7 @@ export function renderPastedown(d: BookDesign, kind: BookKind, widthPx: number, 
     ctx.strokeStyle = th.accent;
     ctx.lineWidth = Math.max(1, w / 500);
     ctx.strokeRect(x + bw * 0.05, y + bw * 0.05, bw * 0.9, bh - bw * 0.1);
-    const p = new Painter(ctx, M.ctx, w, h, d.foil, 0.2, w / 512);
+    const p = new Painter(ctx, sinkCtx(), w, h, d.foil, 0.2, w / 512);
     p.lightBase = true;
     drawKindSymbol(p, kind, w / 2, y + bh * 0.32, bw * 0.16, Math.max(1, w / 400));
     ctx.fillStyle = th.accent;

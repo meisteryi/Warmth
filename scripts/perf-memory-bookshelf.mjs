@@ -82,7 +82,6 @@ async function newPage({ scenario, cold }) {
 
 const perf = (page) => page.evaluate(() => window.__bookshelfPerf?.() ?? null);
 const resetPerf = (page) => page.evaluate(() => window.__bookshelfPerfReset?.());
-const phase = (page) => page.evaluate(() => document.querySelector('[data-testid="bookshelf-view"]')?.dataset.phase);
 async function waitPhase(page, p, timeout = 30000) {
   await page.waitForFunction((p) => document.querySelector('[data-testid="bookshelf-view"]')?.dataset.phase === p, { timeout, polling: 16 }, p);
 }
@@ -117,6 +116,14 @@ for (const sc of SCENARIOS) {
     await page.goto(PREVIEW, { waitUntil: 'domcontentloaded', timeout: 180000 });
     const firstFrame = await waitMark(page, 'shelf.firstFrame', 180000);
     const wall = Date.now() - t0;
+    // 최적화 후에는 책장이 먼저 보이고 책이 차례로 꽂힌다 → 모든 책이 꽂힌 시점도 잰다
+    const allBooks = await page
+      .waitForFunction(() => {
+        const p = window.__bookshelfPerf?.();
+        return p && (p.marks['shelf.allBooks'] != null ? p.marks['shelf.allBooks'] : null);
+      }, { timeout: 8000, polling: 16 })
+      .then((h) => h.jsonValue())
+      .catch(() => null);
     const nav = await page.evaluate(() => {
       const n = performance.getEntriesByType('navigation')[0];
       const res = performance.getEntriesByType('resource');
@@ -134,7 +141,7 @@ for (const sc of SCENARIOS) {
       };
     });
     const p = await perf(page);
-    R.coldLoads.push({ run: run === 0 ? 'cold' : 'httpCache', wall, firstFrame, nav, marks: p.marks, spans: p.spans, acc: p.acc, longTasks: p.longTasks.filter((l) => l.at < firstFrame + 50), errors });
+    R.coldLoads.push({ run: run === 0 ? 'cold' : 'httpCache', wall, firstFrame, allBooks: allBooks ?? firstFrame, nav, marks: p.marks, spans: p.spans, acc: p.acc, longTasks: p.longTasks.filter((l) => l.at < firstFrame + 50), errors });
     if (run === RUNS - 1) keep = { ctx, page, errors };
     else await ctx.close();
   }
@@ -155,6 +162,7 @@ for (const sc of SCENARIOS) {
     const t = await page.evaluate(() => performance.now());
     await page.$eval('[data-testid="collection-mode-bookshelf"]', (e) => e.click());
     const ff = await waitMark(page, 'shelf.firstFrame', 60000);
+    await sleep(600);
     const p = await perf(page);
     R.reentry.push({ ms: Math.round(ff - t), marks: Object.fromEntries(Object.entries(p.marks).map(([k, v]) => [k, Math.round(v - t)])), spans: p.spans, acc: p.acc });
     await sleep(1200);
@@ -173,7 +181,7 @@ for (const sc of SCENARIOS) {
     await waitPhase(page, 'presented');
     const fps = await page.evaluate(() => window.__fps.stop());
     const p = await perf(page);
-    R.select.push({ id, ms: Math.round(p.marks['select.presented'] - t), heroTexMs: p.spans.find((s) => s.name === 'select.heroTex')?.ms, fps, longTasks: p.longTasks });
+    R.select.push({ id, ms: Math.round(p.marks['select.presented'] - t), heroTexMs: p.spans.find((s) => s.name === 'select.heroTex')?.ms, fps, longTasks: p.longTasks, spans: p.spans, acc: p.acc });
     await page.evaluate(() => window.__bookshelf.back());
     await waitPhase(page, 'idle');
     await sleep(400);
@@ -209,8 +217,14 @@ for (const sc of SCENARIOS) {
       mem: await gpu(page),
     });
     if (readable.indexOf(id) === 0) {
-      // ── 5. 쪽 넘기기 ×8 (한 번에 하나씩, 끝날 때마다) ──
+      // 펼친 직후 1.5초 (해상도 올리기 등 뒤처리) — 이때 바로 넘기면 끊기는지
+      await resetPerf(page);
+      await page.evaluate(() => window.__fps.start());
       await sleep(1500);
+      const afterFps = await page.evaluate(() => window.__fps.stop());
+      const pa = await perf(page);
+      R.afterOpen = { fps: afterFps, spans: pa.spans, acc: pa.acc, longTasks: pa.longTasks };
+      // ── 5. 쪽 넘기기 ×8 (한 번에 하나씩, 끝날 때마다) ──
       await resetPerf(page);
       await page.evaluate(() => window.__fps.start());
       const tt = Date.now();
@@ -220,7 +234,7 @@ for (const sc of SCENARIOS) {
       }
       const fps2 = await page.evaluate(() => window.__fps.stop());
       const p2 = await perf(page);
-      R.turns = { turns: 8, wall: Date.now() - tt, fps: fps2, acc: p2.acc, longTasks: p2.longTasks, mem: await gpu(page) };
+      R.turns = { turns: 8, wall: Date.now() - tt, fps: fps2, acc: p2.acc, spans: p2.spans, longTasks: p2.longTasks, mem: await gpu(page) };
     }
     await page.evaluate(() => window.__bookshelf.closeBook());
     await waitPhase(page, 'idle', 30000);
@@ -303,7 +317,7 @@ for (const [sc, R] of Object.entries(report.scenarios)) {
     const m = c.marks;
     const acc = c.acc;
     console.log(
-      `    최초(${c.run}): 첫 책장 ${r1(c.firstFrame)}ms · TTFB ${c.nav.ttfb} · DCL ${c.nav.domContentLoaded} · JS ${c.nav.jsKB}KB(${c.nav.jsFiles}) · mount ${r1(m['view.mount'])} · chunks ${r1(m['view.chunks'])} · fonts ${r1(m['view.fonts'])} · scene ${r1(m['view.sceneReady'])} · build ${c.spans.find((s) => s.name.startsWith('shelf.build'))?.ms}ms (book ${acc['book.create']?.ms}ms/${acc['book.create']?.n} · spineTex ${acc['tex.spine']?.ms} · coverTex ${acc['tex.sharedCover']?.ms}) · 첫 렌더 ${acc['render.firstFrame']?.ms}ms · longtask ${c.longTasks.length}개 최대 ${Math.max(0, ...c.longTasks.map((l) => l.ms))}ms`
+      `    최초(${c.run}): 첫 화면 ${r1(c.firstFrame)}ms · 책 모두 ${r1(c.allBooks)}ms · TTFB ${c.nav.ttfb} · DCL ${c.nav.domContentLoaded} · JS ${c.nav.jsKB}KB(${c.nav.jsFiles}) · mount ${r1(m['view.mount'])} · chunks ${r1(m['view.chunks'])} · fonts ${r1(m['view.fonts'])} · scene ${r1(m['view.sceneReady'])} · build ${c.spans.find((s) => s.name.startsWith('shelf.build'))?.ms}ms (book ${acc['book.create']?.ms}ms/${acc['book.create']?.n} · spineTex ${acc['tex.spine']?.ms} · coverTex ${acc['tex.sharedCover']?.ms}) · 첫 렌더 ${acc['render.firstFrame']?.ms}ms · longtask ${c.longTasks.length}개 최대 ${Math.max(0, ...c.longTasks.map((l) => l.ms))}ms`
     );
   }
   console.log(`    재진입: ${R.reentry.map((x) => x.ms + 'ms').join(', ')}`);

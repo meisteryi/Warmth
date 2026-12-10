@@ -8,7 +8,8 @@
  * - 확대: 두 손가락 · ctrl+휠. 확대한 채로도 탭으로 넘길 수 있다.
  * 사진 · 링크 · 차례 항목은 쪽 좌표로 hit 판정해 UI 로 넘긴다.
  */
-import { perfMark } from '../perf';
+import { perfMark, perfSpan } from '../perf';
+import { TIERS } from './pageTextures';
 import * as THREE from 'three';
 import type { BookObject } from './bookMesh';
 import { ReadingRig } from './readingRig';
@@ -114,6 +115,27 @@ export class ReadingSession {
   private wheelAt = 0;
   private wheelAcc = 0;
 
+  /**
+   * 책을 펼치기 전에 쓰일 쪽 해상도를 미리 계산 (두 쪽 보기 · 한 쪽 보기).
+   * 실제 tier() 와 같은 식 — 꺼낸 상태에서 종이 바탕을 워커로 미리 만들 때 쓴다.
+   */
+  static predictTiers(p: { bo: BookObject; fov: number; cssW: number; cssH: number; dpr: number; insets: { top: number; bottom: number }; maxTier: number }): number[] {
+    const g = p.bo.readingGeom(0);
+    const T = Math.tan(THREE.MathUtils.degToRad(p.fov / 2));
+    const hCss = p.cssH || 1;
+    const aspect = (p.cssW || 1) / hCss;
+    const frac = Math.max(0.5, (hCss - p.insets.top - p.insets.bottom) / hCss);
+    const fit = (W: number) => Math.max((g.ph * 1.035) / (2 * T * frac), (W * 1.035) / (2 * T * aspect));
+    const tierOf = (dist: number) => {
+      const px = (g.pw / (2 * T * dist)) * hCss * p.dpr;
+      const want = Math.min(p.maxTier, px * 1.08);
+      return TIERS.find((t) => t >= want) ?? TIERS[TIERS.length - 1];
+    };
+    const out = [tierOf(fit(2 * (g.pw + 0.006)))];
+    if (aspect < 0.82) out.push(tierOf(fit(g.pw)));
+    return [...new Set(out)];
+  }
+
   constructor(
     private host: ReadingHost,
     readonly bo: BookObject,
@@ -134,6 +156,7 @@ export class ReadingSession {
       budgetMB: host.isMobile ? 72 : 160,
       maxTier: host.isMobile ? 1536 : 2048,
       onUpdate: () => host.invalidate(),
+      busy: () => this.busy || this.phase === 'opening' || this.phase === 'closing' || this.gesture === 'turn' || this.gesture === 'pinch',
     });
     this.single = this.aspect() < 0.82;
   }
@@ -496,8 +519,8 @@ export class ReadingSession {
   /** 낱장 하나를 넘긴다 (목표 펼침면이 멀면 한 장으로 건너뛰기) */
   private turn(dir: 1 | -1, target: number, fast: boolean, afterSide: 'left' | 'right') {
     this.busy = true;
-    this.beginTurnTextures(dir, target, 0.35);
-    this.host.emit({ type: 'readingTurn', dir });
+    perfSpan('turn.textures', () => this.beginTurnTextures(dir, target, 0.35));
+    perfSpan('turn.emit', () => this.host.emit({ type: 'readingTurn', dir }));
     const from = this.rig.turn!.theta;
     const to = dir === 1 ? Math.PI : 0;
     if (this.single) {

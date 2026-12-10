@@ -273,8 +273,16 @@ export class Bookcase {
       inst.setMatrixAt(i, mat);
     });
     inst.renderOrder = 1;
+    inst.count = items.length;
     this.shadowMesh = inst;
     this.group.add(inst);
+  }
+
+  /** 꽂힌 책 수만큼만 바닥 그림자를 보인다 (setContactShadows 의 순서대로) */
+  showContactShadows(n: number) {
+    if (!this.shadowMesh) return;
+    this.shadowMesh.count = Math.max(0, Math.min(n, this.shadowMesh.instanceMatrix.count));
+    this.shadowMesh.visible = this.shadowMesh.count > 0;
   }
 
   dispose() {

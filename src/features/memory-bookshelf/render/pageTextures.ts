@@ -9,8 +9,10 @@ import * as THREE from 'three';
 import type { PaginatedBook } from '../reader/types';
 import type { BookDesign } from '../designs';
 import type { BookKind } from '../types';
-import { perfAcc } from '../perf';
-import { renderPageCanvas, renderPastedown, photoSrcsOf, type PageTheme, type PhotoStore } from './pageRender';
+import { perfAcc, perfSpan } from '../perf';
+import { renderPageCanvas, renderPastedown, photoSrcsOf, onPaperReady, type PageTheme, type PhotoStore } from './pageRender';
+
+const isApprox = (c: HTMLCanvasElement) => !!(c as HTMLCanvasElement & { approxPaper?: boolean }).approxPaper;
 
 export const TIERS = [640, 896, 1152, 1344, 1536, 1792, 2048];
 
@@ -20,6 +22,8 @@ interface Entry {
   bytes: number;
   used: number;
   stale: boolean;
+  /** 종이 바탕을 임시(늘린 것)로 그렸음 → 정확한 종이가 오면 다시 그림 */
+  approx: boolean;
 }
 
 export interface PageTextureOptions {
@@ -34,6 +38,8 @@ export interface PageTextureOptions {
   budgetMB: number;
   maxTier: number;
   onUpdate: () => void;
+  /** 쪽을 넘기거나 끄는 중이면 true → 해상도 올리기·다시 그리기를 미룬다 */
+  busy?: () => boolean;
 }
 
 export class PageTextures {
@@ -42,11 +48,17 @@ export class PageTextures {
   private pinned = new Set<number>();
   private disposed = false;
   private idleHandle = 0;
-  private queue: { q: number; tier: number }[] = [];
+  private queue: { q: number; tier: number; force?: boolean }[] = [];
   bytes = 0;
   renders = 0;
 
-  constructor(private o: PageTextureOptions) {}
+  private offPaper: () => void;
+
+  constructor(private o: PageTextureOptions) {
+    this.offPaper = onPaperReady(() => {
+      for (const [q, e] of this.map) if (e.approx) this.schedule(q, e.tier, true);
+    });
+  }
 
   get count() {
     return this.o.book.pages.length;
@@ -58,7 +70,11 @@ export class PageTextures {
   }
 
   private draw(q: number, tier: number): HTMLCanvasElement {
-    return perfAcc(`page.draw.${tier}`, () => this.drawRaw(q, tier));
+    const t0 = performance.now();
+    const c = perfAcc(`page.draw.${tier}`, () => this.drawRaw(q, tier));
+    const ms = performance.now() - t0;
+    if (ms > 30) perfSpan(`page.slow q=${q} tier=${tier} approx=${isApprox(c)}`, () => ms);
+    return c;
   }
 
   private drawRaw(q: number, tier: number): HTMLCanvasElement {
@@ -76,21 +92,11 @@ export class PageTextures {
           const e = this.map.get(q);
           if (!e || this.disposed) return;
           e.stale = true;
-          this.redraw(q);
+          this.schedule(q, e.tier, true);
         });
       }
     }
     return renderPageCanvas(page, this.o.theme, { widthPx: tier, pageW: b.pageW, pageH: b.pageH, photos: this.o.photos });
-  }
-
-  private redraw(q: number) {
-    const e = this.map.get(q);
-    if (!e) return;
-    const c = this.draw(q, e.tier);
-    e.tex.image = c;
-    e.tex.needsUpdate = true;
-    e.stale = false;
-    this.o.onUpdate();
   }
 
   private make(canvas: HTMLCanvasElement): THREE.CanvasTexture {
@@ -104,7 +110,7 @@ export class PageTextures {
     // GPU 로 올린 뒤에는 캔버스 메모리를 돌려준다 (iOS 의 캔버스 총량 제한 대비)
     t.onUpdate = () => {
       const img = t.image as HTMLCanvasElement | null;
-      if (img && img.width > 1) {
+      if (img && img.width > 1 && !(img as HTMLCanvasElement & { keep?: boolean }).keep) {
         img.width = 1;
         img.height = 1;
       }
@@ -126,7 +132,7 @@ export class PageTextures {
     const canvas = this.draw(q, tier);
     const tex = this.make(canvas);
     const bytes = canvas.width * canvas.height * 4 * 1.34;
-    this.map.set(q, { tex, tier, bytes, used: ++this.clock, stale: false });
+    this.map.set(q, { tex, tier, bytes, used: ++this.clock, stale: false, approx: isApprox(canvas) });
     this.bytes += bytes;
     this.evict();
     return tex;
@@ -140,18 +146,23 @@ export class PageTextures {
     }
   }
 
-  private schedule(q: number, tier: number) {
-    if (this.queue.some((x) => x.q === q && x.tier >= tier)) return;
+  private schedule(q: number, tier: number, force = false) {
+    if (this.queue.some((x) => x.q === q && x.tier >= tier && (x.force || !force))) return;
     this.queue = this.queue.filter((x) => x.q !== q);
-    this.queue.push({ q, tier });
+    this.queue.push({ q, tier, force });
     if (this.idleHandle) return;
     const run = () => {
       this.idleHandle = 0;
       if (this.disposed) return;
+      // 쪽이 넘어가는 동안에는 그리지 않는다 (애니메이션이 끊기지 않게)
+      if (this.o.busy?.()) {
+        this.idleHandle = window.setTimeout(run, 90);
+        return;
+      }
       const job = this.queue.shift();
       if (!job) return;
       const e = this.map.get(job.q);
-      if (e && e.tier >= job.tier) {
+      if (e && e.tier >= job.tier && !(job.force && (e.approx || e.stale))) {
         if (this.queue.length) this.kick(run);
         return;
       }
@@ -165,12 +176,14 @@ export class PageTextures {
           e.tex.image = canvas;
           e.tex.needsUpdate = true;
           e.tier = job.tier;
+          e.approx = isApprox(canvas);
+          e.stale = false;
           e.bytes = canvas.width * canvas.height * 4 * 1.34;
           this.bytes += e.bytes;
         } else {
           const tex = this.make(canvas);
           const bytes = canvas.width * canvas.height * 4 * 1.34;
-          this.map.set(job.q, { tex, tier: job.tier, bytes, used: this.clock - 1, stale: false });
+          this.map.set(job.q, { tex, tier: job.tier, bytes, used: this.clock - 1, stale: false, approx: isApprox(canvas) });
           this.bytes += bytes;
         }
         this.evict();
@@ -208,6 +221,7 @@ export class PageTextures {
 
   dispose() {
     this.disposed = true;
+    this.offPaper();
     const w = window as Window & { cancelIdleCallback?: (h: number) => void };
     if (this.idleHandle) (w.cancelIdleCallback ?? clearTimeout)(this.idleHandle);
     for (const e of this.map.values()) e.tex.dispose();

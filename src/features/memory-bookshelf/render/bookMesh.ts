@@ -19,9 +19,12 @@ import {
   getEdgeTexture,
   makeEndpaper,
   makeTitlePage,
+  coverBaseSpec,
+  spineBaseSpec,
   type SurfaceTex,
   type TitlePageInfo,
 } from './textures';
+import type { BaseSpec } from './basePaint';
 
 export const BOARD_T = 0.0045;
 const SQUARE = 0.004;
@@ -85,6 +88,10 @@ export class BookAssets {
       envMapIntensity: this.envIntensity,
     });
     return m;
+  }
+
+  hasSharedCover(d: BookDesign) {
+    return this.mats.has(`front:${d.id}`);
   }
 
   /** 디자인별 공용 앞·뒤 표지 (선반에서는 표지가 거의 보이지 않으므로 낮은 해상도) */
@@ -436,7 +443,7 @@ export class BookObject {
   private ownSurfaces: SurfaceTex[] = [];
   private spineSurface: SurfaceTex;
   private spineMat: THREE.MeshStandardMaterial;
-  private hiCover: { surf: SurfaceTex; mat: THREE.MeshStandardMaterial } | null = null;
+  private covers = new Map<number, { surf: SurfaceTex; mat: THREE.MeshStandardMaterial }>();
   private hiSpine: { surf: SurfaceTex; mat: THREE.MeshStandardMaterial } | null = null;
   private interior: { meshes: THREE.Mesh[]; textures: THREE.Texture[]; mats: THREE.Material[] } | null = null;
   /** 바닥 중심 기준 놓인 자리 */
@@ -506,6 +513,25 @@ export class BookObject {
     this.root.userData.bookId = model.id;
   }
 
+  /** 선반에 꽂을 때 필요한 재질 바탕 (워커로 미리 계산) */
+  static shelfSpecs(model: BookModel, display: boolean, withSharedCovers: boolean): BaseSpec[] {
+    const d = DESIGN_BY_ID[model.designId];
+    const dm = bookDims(model);
+    const arc = 2 * dm.alpha * dm.R;
+    const out = [spineBaseSpec(d, (512 * arc) / dm.H, 512, model.seed)];
+    if (withSharedCovers) out.push(coverBaseSpec(d, 160, 0.37, 'front'), coverBaseSpec(d, 160, 0.61, 'back'));
+    if (display) out.push(coverBaseSpec(d, 320, model.seed, 'front'));
+    return out;
+  }
+
+  /** 꺼내서 볼 때(고해상도 표지·책등) 필요한 재질 바탕 */
+  static heroSpecs(model: BookModel): BaseSpec[] {
+    const d = DESIGN_BY_ID[model.designId];
+    const dm = bookDims(model);
+    const arc = 2 * dm.alpha * dm.R;
+    return [coverBaseSpec(d, 768, model.seed, 'front'), spineBaseSpec(d, (1280 * arc) / dm.H, 1280, model.seed)];
+  }
+
   private spineInfo(): SpineInfo {
     const d = this.design;
     return {
@@ -528,40 +554,51 @@ export class BookObject {
     return { kind: this.model.kind, kindLabel: this.labels.kindLabel, year: this.model.year, month: this.model.month, lang: this.labels.lang };
   }
 
-  /** 꺼내서 볼 때는 제목이 들어간 고해상도 표지·책등으로 교체 */
+  /** 꺼내서 볼 때는 제목이 들어간 고해상도 표지·책등으로 교체 (만든 것은 dropHero 전까지 재사용) */
   setDetail(level: 'shelf' | 'display' | 'hero') {
     const d = this.design;
     if (level === 'shelf') {
-      if (this.hiCover) {
-        this.front.material = this.assets.sharedCover(d, 'front');
-        this.hiCover.mat.dispose();
-        this.hiCover.surf.dispose();
-        this.hiCover = null;
-      }
-      if (this.hiSpine) {
-        this.spine.material = this.spineMat;
-        this.hiSpine.mat.dispose();
-        this.hiSpine.surf.dispose();
-        this.hiSpine = null;
-      }
+      this.front.material = this.assets.sharedCover(d, 'front');
+      this.spine.material = this.spineMat;
       return;
     }
     const coverPx = level === 'hero' ? 768 : 320;
-    if (!this.hiCover || this.hiCover.surf.map.image.width !== coverPx) {
-      if (this.hiCover) {
-        this.hiCover.mat.dispose();
-        this.hiCover.surf.dispose();
-      }
+    let cover = this.covers.get(coverPx);
+    if (!cover) {
       const surf = makeCoverSurface(d, this.coverTitle(), coverPx, this.model.seed);
-      const mat = this.assets.surfaceMaterial(surf, d, 'cover');
-      this.hiCover = { surf, mat };
-      this.front.material = mat;
+      cover = { surf, mat: this.assets.surfaceMaterial(surf, d, 'cover') };
+      this.covers.set(coverPx, cover);
     }
-    if (level === 'hero' && !this.hiSpine) {
-      const surf = this.makeSpine(1280);
-      const mat = this.assets.surfaceMaterial(surf, d, 'spine');
-      this.hiSpine = { surf, mat };
-      this.spine.material = mat;
+    this.front.material = cover.mat;
+    if (level === 'hero') {
+      if (!this.hiSpine) {
+        const surf = this.makeSpine(1280);
+        this.hiSpine = { surf, mat: this.assets.surfaceMaterial(surf, d, 'spine') };
+      }
+      this.spine.material = this.hiSpine.mat;
+    } else {
+      this.spine.material = this.spineMat;
+    }
+  }
+
+  hasHero() {
+    return !!this.hiSpine && this.covers.has(768);
+  }
+
+  /** 고해상도 표지·책등 해제 (지금 쓰는 중이면 선반용으로 돌린 뒤) */
+  dropHero() {
+    const c = this.covers.get(768);
+    if (c) {
+      if (this.front.material === c.mat) this.front.material = this.covers.get(320)?.mat ?? this.assets.sharedCover(this.design, 'front');
+      c.mat.dispose();
+      c.surf.dispose();
+      this.covers.delete(768);
+    }
+    if (this.hiSpine) {
+      if (this.spine.material === this.hiSpine.mat) this.spine.material = this.spineMat;
+      this.hiSpine.mat.dispose();
+      this.hiSpine.surf.dispose();
+      this.hiSpine = null;
     }
   }
 
@@ -683,13 +720,19 @@ export class BookObject {
 
   textureBytes(): number {
     let b = this.spineSurface.bytes;
-    if (this.hiCover) b += this.hiCover.surf.bytes;
+    for (const c of this.covers.values()) b += c.surf.bytes;
     if (this.hiSpine) b += this.hiSpine.surf.bytes;
     return b;
   }
 
   dispose() {
     this.setDetail('shelf');
+    this.dropHero();
+    for (const c of this.covers.values()) {
+      c.mat.dispose();
+      c.surf.dispose();
+    }
+    this.covers.clear();
     this.dropInterior();
     this.ownGeoms.forEach((g) => g.dispose());
     this.ribbonGeoms.forEach((g) => g.dispose());

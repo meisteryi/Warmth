@@ -2,7 +2,10 @@ import * as THREE from 'three';
 import type { BookDesign, EdgeStyle } from '../designs';
 import { FOIL_COLORS } from '../designs';
 import type { BookKind } from '../types';
-import { makeCanvas, paintBase, Painter, valueNoise, fbm, shade, hexToRgb, mixHex, isLightColor, type BaseKind, FONT_SERIF_KO, FONT_SERIF_EN, FONT_CAPS } from './canvasKit';
+import { runJob, normalTileSize, WOOD_SIZE, type TileJob, type WoodKind, type NormalKind } from './basePaint';
+import { takeBase } from './basePool';
+import { perfAdd } from '../perf';
+import { makeCanvas, paintBase, paintBaseSpec, baseSpec, type BaseSpec, Painter, valueNoise, fbm, shade, hexToRgb, mixHex, isLightColor, type BaseKind, FONT_SERIF_KO, FONT_SERIF_EN, FONT_CAPS } from './canvasKit';
 import { COVER_PATTERNS, drawBack, drawSpine, leatherCorners, drawKindSymbol, type CoverTitle, type SpineInfo } from './patterns';
 
 export interface SurfaceTex {
@@ -46,13 +49,28 @@ function baseKind(d: BookDesign, part: 'cover' | 'spine'): BaseKind {
   return d.cover === 'leather' ? 'leather' : d.cover === 'marbled' ? 'marbled' : d.cover === 'printed' ? 'printed' : 'cloth';
 }
 
+/** 표지 바탕 명세 (워커 미리 계산과 실제 그리기가 같은 키를 쓰도록) */
+export function coverBaseSpec(d: BookDesign, widthPx: number, seed: number, which: 'front' | 'back'): BaseSpec {
+  const w = Math.round(widthPx);
+  const h = Math.round(widthPx / d.aspect);
+  return which === 'front'
+    ? baseSpec(w, h, baseKind(d, 'cover'), d.base, { seed: Math.floor(seed * 1000), roughness: d.roughness, wear: 0.55, marble: d.marble })
+    : baseSpec(w, h, baseKind(d, 'cover'), d.base, { seed: Math.floor(seed * 1000) + 5, roughness: d.roughness, wear: 0.65, marble: d.marble });
+}
+
+export function spineBaseSpec(d: BookDesign, wPx: number, hPx: number, seed: number): BaseSpec {
+  const w = Math.max(24, Math.round(wPx));
+  const h = Math.round(hPx);
+  return baseSpec(w, h, baseKind(d, 'spine'), d.base, { seed: Math.floor(seed * 1000) + 9, roughness: d.roughness, wear: 0.4 });
+}
+
 /** 앞표지 (title=null 이면 선반용 공용 표지) */
 export function makeCoverSurface(d: BookDesign, title: CoverTitle | null, widthPx: number, seed: number): SurfaceTex {
   const w = Math.round(widthPx);
   const h = Math.round(widthPx / d.aspect);
   const C = makeCanvas(w, h);
   const M = makeCanvas(w, h);
-  paintBase(C.ctx, M.ctx, w, h, baseKind(d, 'cover'), d.base, { seed: Math.floor(seed * 1000), roughness: d.roughness, wear: 0.55, marble: d.marble });
+  paintBaseSpec(C.ctx, M.ctx, coverBaseSpec(d, widthPx, seed, 'front'));
   const p = new Painter(C.ctx, M.ctx, w, h, d.foil, seed, w / 512);
   p.lightBase = isLightColor(d.base);
   if (d.cover === 'marbled') leatherCorners(p, d, 'left', true);
@@ -66,7 +84,7 @@ export function makeBackSurface(d: BookDesign, widthPx: number, seed: number): S
   const h = Math.round(widthPx / d.aspect);
   const C = makeCanvas(w, h);
   const M = makeCanvas(w, h);
-  paintBase(C.ctx, M.ctx, w, h, baseKind(d, 'cover'), d.base, { seed: Math.floor(seed * 1000) + 5, roughness: d.roughness, wear: 0.65, marble: d.marble });
+  paintBaseSpec(C.ctx, M.ctx, coverBaseSpec(d, widthPx, seed, 'back'));
   const p = new Painter(C.ctx, M.ctx, w, h, d.foil, seed + 0.5, w / 512);
   p.lightBase = isLightColor(d.base);
   if (d.cover === 'marbled') leatherCorners(p, d, 'right', true);
@@ -80,8 +98,7 @@ export function makeSpineSurface(d: BookDesign, info: SpineInfo, wPx: number, hP
   const h = Math.round(hPx);
   const C = makeCanvas(w, h);
   const M = makeCanvas(w, h);
-  const spineBase = d.cover === 'marbled' ? d.base : d.base;
-  paintBase(C.ctx, M.ctx, w, h, baseKind(d, 'spine'), spineBase, { seed: Math.floor(seed * 1000) + 9, roughness: d.roughness, wear: 0.4 });
+  paintBaseSpec(C.ctx, M.ctx, spineBaseSpec(d, wPx, hPx, seed));
   // 책등은 둥글게 감싸므로 좌우 가장자리를 살짝 어둡게 (곡면 음영 보조)
   const g = C.ctx.createLinearGradient(0, 0, w, 0);
   g.addColorStop(0, 'rgba(0,0,0,0.22)');
@@ -97,56 +114,33 @@ export function makeSpineSurface(d: BookDesign, info: SpineInfo, wPx: number, hP
 }
 
 // ── 공용 노멀맵 (타일) ───────────────────────────────────────
-function heightToNormal(hf: Float32Array, n: number, strength: number): HTMLCanvasElement {
-  const { canvas, ctx } = makeCanvas(n, n);
-  const img = ctx.createImageData(n, n);
-  const at = (x: number, y: number) => hf[((y + n) % n) * n + ((x + n) % n)];
-  for (let y = 0; y < n; y++) {
-    for (let x = 0; x < n; x++) {
-      const dx = (at(x + 1, y) - at(x - 1, y)) * strength;
-      const dy = (at(x, y + 1) - at(x, y - 1)) * strength;
-      const len = Math.hypot(dx, dy, 1);
-      const i = (y * n + x) * 4;
-      img.data[i] = ((-dx / len) * 0.5 + 0.5) * 255;
-      img.data[i + 1] = ((dy / len) * 0.5 + 0.5) * 255;
-      img.data[i + 2] = ((1 / len) * 0.5 + 0.5) * 255;
-      img.data[i + 3] = 255;
-    }
-  }
-  ctx.putImageData(img, 0, 0);
+const normalCache = new Map<string, THREE.CanvasTexture>();
+/** 책장을 만들기 전에 워커로 미리 계산할 나무·노멀맵 */
+export const SHELF_TILE_JOBS: TileJob[] = [
+  { tile: 'wood', variant: 'walnut' },
+  { tile: 'wood', variant: 'walnutBack' },
+  { tile: 'wood', variant: 'oak' },
+  { tile: 'normal', variant: 'leather' },
+  { tile: 'normal', variant: 'cloth' },
+  { tile: 'normal', variant: 'paper' },
+  { tile: 'normal', variant: 'wood' },
+];
+
+function tileCanvas(job: TileJob, w: number, h: number): HTMLCanvasElement {
+  const t0 = performance.now();
+  const pre = takeBase(job);
+  const data = pre ? pre.color : runJob(job).color;
+  const { canvas, ctx } = makeCanvas(w, h);
+  ctx.putImageData(new ImageData(data as Uint8ClampedArray<ArrayBuffer>, w, h), 0, 0);
+  perfAdd(pre ? `tile.pre.${job.tile}` : `tile.${job.tile}`, performance.now() - t0);
   return canvas;
 }
 
-const normalCache = new Map<string, THREE.CanvasTexture>();
-export function getNormalTile(kind: 'leather' | 'cloth' | 'paper' | 'wood'): THREE.CanvasTexture {
+export function getNormalTile(kind: NormalKind): THREE.CanvasTexture {
   const hit = normalCache.get(kind);
   if (hit) return hit;
-  const n = kind === 'cloth' ? 64 : 256;
-  const hf = new Float32Array(n * n);
-  for (let y = 0; y < n; y++) {
-    for (let x = 0; x < n; x++) {
-      let v = 0;
-      if (kind === 'leather') {
-        // 셀 모양 가죽 결: 주기 노이즈를 접어서 주름 골을 만든다
-        const a = fbm(x / 16, y / 16, 3, 3, n / 16);
-        const b = fbm(x / 6, y / 6, 2, 8, n / 6);
-        v = 1 - Math.abs(a - 0.5) * 2;
-        v = Math.pow(v, 3) * 0.8 + b * 0.25;
-      } else if (kind === 'cloth') {
-        const u = Math.sin((x / n) * Math.PI * 2 * 16);
-        const w = Math.sin((y / n) * Math.PI * 2 * 16);
-        const over = ((Math.floor((x / n) * 16) + Math.floor((y / n) * 16)) % 2) === 0;
-        v = (over ? u * 0.5 + 0.5 : w * 0.5 + 0.5) * 0.8 + valueNoise(x / 3, y / 3, 1, n / 3) * 0.2;
-      } else if (kind === 'wood') {
-        v = fbm(x / 64, y / 4, 3, 21, n / 64) * 0.7 + valueNoise(x / 2, y / 8, 4, n / 2) * 0.3;
-      } else {
-        v = fbm(x / 8, y / 8, 3, 5, n / 8);
-      }
-      hf[y * n + x] = v;
-    }
-  }
-  const strength = kind === 'leather' ? 2.2 : kind === 'cloth' ? 1.6 : kind === 'wood' ? 1.2 : 0.6;
-  const t = toTex(heightToNormal(hf, n, strength), false);
+  const n = normalTileSize(kind);
+  const t = toTex(tileCanvas({ tile: 'normal', variant: kind }, n, n), false);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   normalCache.set(kind, t);
   return t;
@@ -203,39 +197,10 @@ export function getEdgeTexture(style: EdgeStyle, d: BookDesign): THREE.CanvasTex
 
 // ── 원목 ─────────────────────────────────────────────────────
 const woodCache = new Map<string, THREE.CanvasTexture>();
-export function getWoodTexture(kind: 'walnut' | 'walnutBack' | 'oak'): THREE.CanvasTexture {
+export function getWoodTexture(kind: WoodKind): THREE.CanvasTexture {
   const hit = woodCache.get(kind);
   if (hit) return hit;
-  const w = 1024;
-  const h = 256;
-  const { canvas, ctx } = makeCanvas(w, h);
-  const img = ctx.createImageData(w, h);
-  const base = kind === 'oak' ? [150, 106, 62] : kind === 'walnutBack' ? [62, 39, 25] : [92, 58, 36];
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      // 나뭇결: 길이 방향(u)으로 늘어난 노이즈 + 물결치는 결 선
-      const warp = fbm(x / 220, y / 26, 3, 2) * 14;
-      const ring = Math.sin((y + warp) * 0.42 + fbm(x / 90, y / 40, 2, 5) * 6);
-      const streak = fbm(x / 300, y / 5, 3, 11);
-      const pore = valueNoise(x / 1.6, y * 1.4, 13) > 0.86 ? -0.08 : 0;
-      // 호두나무 특유의 짙은 심재 줄무늬와 밝은 결
-      const figure = fbm(x / 160, y / 9, 4, 17);
-      const dark = figure > 0.62 ? -(figure - 0.62) * 1.4 : 0;
-      let k = ring * 0.09 + (streak - 0.5) * 0.46 + pore + dark;
-      if (kind === 'walnutBack') {
-        // 세로 판재 이음
-        const seam = Math.abs(((y / h) * 4) % 1 - 0.0) < 0.012 ? -0.35 : 0;
-        k += seam;
-      }
-      const i = (y * w + x) * 4;
-      img.data[i] = Math.max(0, Math.min(255, base[0] * (1 + k)));
-      img.data[i + 1] = Math.max(0, Math.min(255, base[1] * (1 + k * 1.05)));
-      img.data[i + 2] = Math.max(0, Math.min(255, base[2] * (1 + k * 1.1)));
-      img.data[i + 3] = 255;
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-  const t = toTex(canvas, true);
+  const t = toTex(tileCanvas({ tile: 'wood', variant: kind }, WOOD_SIZE.w, WOOD_SIZE.h), true);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   woodCache.set(kind, t);
   return t;
@@ -497,16 +462,5 @@ export function disposeSharedTextures() {
   aoTex = null;
 }
 
-/** 폰트가 늦게 로드되면 표지 글자가 기본 서체로 그려지므로 먼저 기다린다 (최대 2.5초) */
-export async function ensureBookFonts(): Promise<void> {
-  if (typeof document === 'undefined' || !document.fonts) return;
-  const loads = [
-    "700 40px 'Gowun Batang'",
-    "600 40px 'Cinzel'",
-    "600 40px 'Cormorant Garamond'",
-    "italic 400 40px 'Cormorant Garamond'",
-  ].map((f) => document.fonts.load(f).catch(() => []));
-  await Promise.race([Promise.all(loads), new Promise((r) => setTimeout(r, 2500))]);
-}
-
+export { ensureBookFonts } from './bookFonts';
 export { FONT_SERIF_KO, FONT_SERIF_EN };

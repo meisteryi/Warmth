@@ -8,7 +8,7 @@ import { buildBooks, planCompletions, recordsOfBook, yearsOf } from '../books';
 import { getKstMonthKey, addMonths, parseMonthKey } from '../month';
 import { DESIGN_BY_ID, BOOK_DESIGNS } from '../designs';
 import { getShelfCopy, type ShelfLang } from '../copy';
-import type { BookshelfScene, SceneEvent, SceneStats } from '../render/BookshelfScene';
+import type { BookshelfScene, SceneEvent, SceneOptions, SceneStats } from '../render/BookshelfScene';
 import { hapticFeedback } from '@/lib/haptics';
 import { soundEngine } from '@/lib/audio';
 import type { BookContent, ReaderPhoto } from '../reader/types';
@@ -17,6 +17,7 @@ import type { ReadingState } from '../render/readingSession';
 import type { PreparedBook } from '../render/prepareReading';
 import BookReaderOverlay from './BookReaderOverlay';
 import { perfMark } from '../perf';
+import { ensureBookFonts } from '../render/bookFonts';
 import FallbackReader from './FallbackReader';
 
 export interface BookshelfApi {
@@ -25,6 +26,7 @@ export interface BookshelfApi {
   back: () => void;
   turnTo: (deg: number) => void;
   stats: () => SceneStats | null;
+  debugPrograms: () => string[];
   benchmark: (frames?: number) => number | null;
   bookIds: () => string[];
   screenPositionOf: (id: string) => { x: number; y: number } | null;
@@ -86,12 +88,53 @@ function useReducedMotionPref(explicit?: boolean) {
   return Boolean(explicit) || sys;
 }
 
+/** 책 내용이 바뀌었는지 (봉인 해제·기록 추가·삭제) 가볍게 비교하기 위한 서명 */
+function contentSignature(c: BookContent): string {
+  const json = JSON.stringify(c);
+  let h = 2166136261;
+  for (let i = 0; i < json.length; i++) {
+    h ^= json.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `${json.length}:${(h >>> 0).toString(36)}`;
+}
+
+// ── 재진입용 장면 보관 (모듈 단위 · 한 개) ──
+const KEEP_MS = 3 * 60_000;
+let kept: { scene: BookshelfScene; canvas: HTMLCanvasElement; timer: ReturnType<typeof setTimeout> } | null = null;
+function keepScene(scene: BookshelfScene, canvas: HTMLCanvasElement) {
+  if (kept && kept.scene !== scene) {
+    clearTimeout(kept.timer);
+    kept.scene.dispose();
+  }
+  scene.detach();
+  canvas.remove();
+  const timer = setTimeout(() => {
+    if (kept?.scene === scene) {
+      kept = null;
+      scene.dispose();
+    }
+  }, KEEP_MS);
+  kept = { scene, canvas, timer };
+}
+function takeKeptScene() {
+  const k = kept;
+  kept = null;
+  if (!k) return null;
+  clearTimeout(k.timer);
+  if (k.scene.isDisposed) return null;
+  return k;
+}
+
 export default function BookshelfView(p: BookshelfViewProps) {
   const lang = p.lang ?? 'ko';
   const c = getShelfCopy(lang);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const hostRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const sceneRef = useRef<BookshelfScene | null>(null);
   const [ready, setReady] = useState(false);
+  /** 3D 첫 화면이 그려졌는지 (그 전에는 가벼운 책장 그림을 보여 준다) */
+  const [shown, setShown] = useState(false);
   const [failed, setFailed] = useState<null | 'unavailable' | 'lost'>(null);
   const [retry, setRetry] = useState(0);
   const [phase, setPhase] = useState<'idle' | 'busy' | 'presented' | 'open' | 'completing' | 'reading'>('idle');
@@ -149,6 +192,9 @@ export default function BookshelfView(p: BookshelfViewProps) {
   const pendingOpen = useRef(false);
   const pendingRecord = useRef<string | null>(null);
   const startReadingRef = useRef<(recordId?: string) => Promise<void>>(async () => undefined);
+  const warmReadingRef = useRef<(id: string) => void>(() => undefined);
+  /** 펼칠 책 준비 결과 (같은 내용이면 다시 열 때 그대로 재사용 · 최근 3권) */
+  const prepCache = useRef(new Map<string, { sig: string; promise: Promise<PreparedBook> }>());
   const backRef = useRef<() => void>(() => undefined);
   const pendingCompletion = useRef<string[] | null>(null);
   const labelsRef = useRef({ c, lang });
@@ -158,57 +204,93 @@ export default function BookshelfView(p: BookshelfViewProps) {
     recordsRef.current = p.records;
   });
 
-  // ── 장면 생성 ──
+  // ── 장면 생성 (재진입 때는 보관해 둔 장면을 그대로 다시 붙인다) ──
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+    const host = hostRef.current;
+    if (!host) return;
     let disposed = false;
     let scene: BookshelfScene | null = null;
-    (async () => {
-      try {
-        perfMark('view.mount');
-        const [{ BookshelfScene }, { ensureBookFonts }] = await Promise.all([import('../render/BookshelfScene'), import('../render/textures')]);
-        perfMark('view.chunks');
-        await ensureBookFonts();
-        perfMark('view.fonts');
-        if (disposed) return;
-        scene = new BookshelfScene(canvas, {
-          labels: (b) => ({ kindLabel: labelsRef.current.c.kind(b.kind), lang: labelsRef.current.lang }),
-          titlePage: (b) => {
-            const cc = labelsRef.current.c;
-            const recs = recordsOfBook(b, recordsRef.current);
-            return {
-              kind: b.kind,
-              kindLabel: cc.kind(b.kind),
-              year: b.year,
-              month: b.month,
-              lang: labelsRef.current.lang,
-              monthTitle: cc.monthTitle(b.year, b.month),
-              subtitle: cc.titlePage,
-              countLine: cc.records(b.recordCount || recs.length),
-              sealedLine: b.sealedCount ? cc.sealedNote(b.sealedCount) : null,
-              designName: DESIGN_BY_ID[b.designId]?.name.en ?? '',
-            };
-          },
-          timeScale: () => timeScaleRef.current,
-          reducedMotion: () => reducedRef.current,
-          onEvent: (e) => onEventRef.current(e),
-          onBackgroundTap: () => sceneRef.current?.returnBook(),
-          readingInsets: () => insetsRef.current,
-        });
-        sceneRef.current = scene;
-        perfMark('view.sceneReady');
-        setReady(true);
-      } catch (err) {
-        console.warn('[bookshelf] WebGL init failed', err);
-        if (!disposed) setFailed('unavailable');
-      }
-    })();
+    perfMark('view.mount');
+    // 서체 내려받기는 3D 코드를 불러오는 동안 함께 시작
+    const fontsEarly = ensureBookFonts().then(() => perfMark('view.fonts'));
+    const makeOpts = (fontsReady?: Promise<unknown>): SceneOptions => ({
+      labels: (b) => ({ kindLabel: labelsRef.current.c.kind(b.kind), lang: labelsRef.current.lang }),
+      titlePage: (b) => {
+        const cc = labelsRef.current.c;
+        const recs = recordsOfBook(b, recordsRef.current);
+        return {
+          kind: b.kind,
+          kindLabel: cc.kind(b.kind),
+          year: b.year,
+          month: b.month,
+          lang: labelsRef.current.lang,
+          monthTitle: cc.monthTitle(b.year, b.month),
+          subtitle: cc.titlePage,
+          countLine: cc.records(b.recordCount || recs.length),
+          sealedLine: b.sealedCount ? cc.sealedNote(b.sealedCount) : null,
+          designName: DESIGN_BY_ID[b.designId]?.name.en ?? '',
+        };
+      },
+      timeScale: () => timeScaleRef.current,
+      reducedMotion: () => reducedRef.current,
+      onEvent: (e) => onEventRef.current(e),
+      onBackgroundTap: () => sceneRef.current?.returnBook(),
+      readingInsets: () => insetsRef.current,
+      fontsReady,
+    });
+    const keep = takeKeptScene();
+    let canvas: HTMLCanvasElement;
+    if (keep) {
+      canvas = keep.canvas;
+      host.appendChild(canvas);
+      canvasRef.current = canvas;
+      scene = keep.scene;
+      scene.setOptions(makeOpts());
+      scene.attach();
+      sceneRef.current = scene;
+      perfMark('view.sceneReady');
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setReady(true);
+    } else {
+      canvas = document.createElement('canvas');
+      canvas.className = 'absolute inset-0 w-full h-full';
+      canvas.setAttribute('role', 'img');
+      canvas.setAttribute('data-testid', 'bookshelf-canvas');
+      host.appendChild(canvas);
+      canvasRef.current = canvas;
+      (async () => {
+        try {
+          const [{ BookshelfScene }, { SHELF_TILE_JOBS }, { prewarmBases }] = await Promise.all([
+            import('../render/BookshelfScene'),
+            import('../render/textures'),
+            import('../render/basePool'),
+          ]);
+          perfMark('view.chunks');
+          if (disposed) return;
+          // 책장 나무결·노멀맵은 워커가 계산하는 동안 장면(환경광)을 만든다
+          const tiles = prewarmBases(SHELF_TILE_JOBS, true);
+          // 서체는 기다리지 않고 책장부터 만든다 (책등 글자를 그리기 전에만 기다림)
+          scene = new BookshelfScene(canvas, makeOpts(fontsEarly));
+          await Promise.race([tiles, new Promise((r) => setTimeout(r, 500))]);
+          perfMark('view.tiles');
+          if (disposed) return;
+          sceneRef.current = scene;
+          perfMark('view.sceneReady');
+          setReady(true);
+        } catch (err) {
+          console.warn('[bookshelf] WebGL init failed', err);
+          if (!disposed) setFailed('unavailable');
+        }
+      })();
+    }
     return () => {
       disposed = true;
       setReady(false);
+      setShown(false);
       sceneRef.current = null;
-      scene?.dispose();
+      canvasRef.current = null;
+      if (scene && !scene.isDisposed) keepScene(scene, canvas);
+      else canvas.remove();
     };
   }, [retry]);
 
@@ -217,6 +299,9 @@ export default function BookshelfView(p: BookshelfViewProps) {
     onEventRef.current = (e) => {
       const s = sceneRef.current;
       switch (e.type) {
+        case 'shown':
+          setShown(true);
+          break;
         case 'picked':
           setSelected(e.id);
           setPhase('busy');
@@ -271,6 +356,8 @@ export default function BookshelfView(p: BookshelfViewProps) {
           break;
         case 'presented':
           setPhase('presented');
+          // 꺼낸 책이 멈춘 뒤 펼칠 준비(서체·쪽 나누기·종이 바탕)를 미리 — 꺼내는 움직임과 겹치지 않게
+          warmReadingRef.current(e.id);
           if (pendingOpen.current) {
             pendingOpen.current = false;
             const rec = pendingRecord.current ?? undefined;
@@ -339,6 +426,33 @@ export default function BookshelfView(p: BookshelfViewProps) {
     insetsRef.current = { top: 50 + top, bottom: 46 + bottom };
   };
   useEffect(() => {
+    const preparedFor = (id: string): Promise<PreparedBook> | null => {
+      const s = sceneRef.current;
+      const model = modelOf(id);
+      const content = model && !p.gallery ? p.getBookContent?.(model) ?? null : null;
+      if (!s || !model || !content) return null;
+      const sig = contentSignature(content);
+      const hit = prepCache.current.get(id);
+      if (hit && hit.sig === sig) {
+        prepCache.current.delete(id);
+        prepCache.current.set(id, hit);
+        return hit.promise;
+      }
+      const aspect = s.pageAspectOf(id) ?? 0.65;
+      const promise = import('../render/prepareReading').then(({ prepareReading }) => prepareReading(model, content, aspect));
+      promise.catch(() => prepCache.current.delete(id));
+      prepCache.current.set(id, { sig, promise });
+      while (prepCache.current.size > 3) prepCache.current.delete(prepCache.current.keys().next().value as string);
+      return promise;
+    };
+    warmReadingRef.current = (id: string) => {
+      const pr = preparedFor(id);
+      if (!pr) return;
+      void pr.then((pb) => {
+        const s = sceneRef.current;
+        if (s && s.selectedId === id) s.prewarmReading(id, pb.input);
+      });
+    };
     startReadingRef.current = async (recordId?: string) => {
       const s = sceneRef.current;
       const id = s?.selectedId;
@@ -355,9 +469,7 @@ export default function BookshelfView(p: BookshelfViewProps) {
       setPreparing(true);
       try {
         perfMark('read.request');
-        const { prepareReading } = await import('../render/prepareReading');
-        perfMark('read.chunk');
-        const prepared = await prepareReading(model, content, s.pageAspectOf(id) ?? 0.65);
+        const prepared = await (preparedFor(id) ?? Promise.reject(new Error('NO_CONTENT')));
         perfMark('read.prepared');
         const s2 = sceneRef.current;
         if (!s2 || s2.selectedId !== id || (s2.state !== 'presented' && s2.state !== 'open')) return;
@@ -399,18 +511,23 @@ export default function BookshelfView(p: BookshelfViewProps) {
     return () => window.removeEventListener('keydown', onKey);
   });
 
+  // 캔버스 접근성 이름 (캔버스는 직접 만들어 붙이므로)
+  const canvasLabel = p.gallery ? 'Design gallery' : c.a11yShelf(shownYear, yearBooks.length);
+  useEffect(() => {
+    canvasRef.current?.setAttribute('aria-label', canvasLabel);
+  }, [canvasLabel, ready]);
+
   // ── 선반 구성 ──
   const shelfKey = useMemo(
     () => (p.gallery ? `gallery:${lang}` : `${shownYear}:${lang}:${yearBooks.map((b) => `${b.id}|${b.thickness}|${b.status}`).join(',')}`),
     [p.gallery, shownYear, lang, yearBooks]
   );
   const firstBuild = useRef(true);
-  const builtKey = useRef('');
   useEffect(() => {
     const s = sceneRef.current;
     if (!ready || !s) return;
-    if (builtKey.current === shelfKey) return;
-    builtKey.current = shelfKey;
+    if (s.shelfKey === shelfKey) return;
+    s.shelfKey = shelfKey;
     if (p.gallery) {
       s.setGallery(galleryModels, 'DESIGNS');
     } else {
@@ -456,7 +573,7 @@ export default function BookshelfView(p: BookshelfViewProps) {
         // eslint-disable-next-line react-hooks/set-state-in-effect
         setYear(y);
         pendingCompletion.current = plan.animate.map((b) => b.id);
-      } else if (builtKey.current === shelfKey) {
+      } else if (sceneRef.current?.shelfKey === shelfKey) {
         playIds(plan.animate.map((b) => b.id));
         p.onToast?.(c.completedToast(plan.animate.length));
       } else pendingCompletion.current = plan.animate.map((b) => b.id);
@@ -464,7 +581,7 @@ export default function BookshelfView(p: BookshelfViewProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, books, seenSet, p.nowMs, p.gallery]);
   useEffect(() => {
-    if (!ready || !pendingCompletion.current || builtKey.current !== shelfKey) return;
+    if (!ready || !pendingCompletion.current || sceneRef.current?.shelfKey !== shelfKey) return;
     const ids = pendingCompletion.current.filter((id) => yearBooks.some((b) => b.id === id));
     pendingCompletion.current = null;
     if (ids.length) {
@@ -525,6 +642,7 @@ export default function BookshelfView(p: BookshelfViewProps) {
       back: () => sceneRef.current?.returnBook(),
       turnTo: (deg) => sceneRef.current?.turnTo(deg),
       stats: () => sceneRef.current?.stats() ?? null,
+      debugPrograms: () => sceneRef.current?.debugPrograms() ?? [],
       benchmark: (n) => sceneRef.current?.benchmark(n) ?? null,
       bookIds: () => sceneRef.current?.getBookIds() ?? [],
       screenPositionOf: (id) => sceneRef.current?.screenPositionOf(id) ?? null,
@@ -648,13 +766,7 @@ export default function BookshelfView(p: BookshelfViewProps) {
 
   return (
     <div className="relative w-full h-full overflow-hidden select-none" data-testid="bookshelf-view" data-phase={phase} data-year={shownYear} data-ready={ready ? '1' : '0'}>
-      <canvas
-        ref={canvasRef}
-        className="absolute inset-0 w-full h-full"
-        role="img"
-        aria-label={p.gallery ? 'Design gallery' : c.a11yShelf(shownYear, yearBooks.length)}
-        data-testid="bookshelf-canvas"
-      />
+      <div ref={hostRef} className="absolute inset-0" />
 
       {/* 연도 선택 */}
       {!p.gallery && years.length > 1 && (
@@ -684,10 +796,19 @@ export default function BookshelfView(p: BookshelfViewProps) {
         </div>
       )}
 
-      {!ready && !failed && (
-        <div className="absolute inset-0 flex items-center justify-center">
-          <div className="w-7 h-7 border-2 border-[#6B1724] border-t-transparent rounded-full animate-spin" />
-        </div>
+      {/* 3D 첫 화면 전: 같은 색의 책장 윤곽을 먼저 (스피너 대신) → 첫 프레임이 그려지면 걷힌다 */}
+      {!failed && (
+        <div
+          aria-hidden
+          data-testid="bookshelf-placeholder"
+          className={`absolute inset-0 pointer-events-none transition-opacity duration-500 ${shown ? 'opacity-0' : 'opacity-100'}`}
+          style={{
+            background:
+              'linear-gradient(90deg, #4a2f1d 0, #5c3a24 4.5%, transparent 4.5%, transparent 95.5%, #5c3a24 95.5%, #4a2f1d 100%),' +
+              'repeating-linear-gradient(180deg, transparent 0, transparent calc(25% - 14px), #6b4429 calc(25% - 14px), #5c3a24 calc(25% - 4px), #2a1a10 25%),' +
+              'radial-gradient(120% 80% at 50% 35%, #4a3120 0%, #3a2516 55%, #24170e 100%)',
+          }}
+        />
       )}
 
       {/* 안내 */}
