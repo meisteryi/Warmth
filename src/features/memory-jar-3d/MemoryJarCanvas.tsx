@@ -257,6 +257,16 @@ export const MemoryJarCanvas = forwardRef<MemoryJarCanvasHandle, MemoryJarCanvas
       if (now - lastShakeTimeRef.current < 1000) {
         return false; // 1초 내 중복 실행 차단
       }
+      // 기억구슬: 꺼낸 구슬 · 탄생 연출 중에는 흔들지 않는다
+      const oc = orbCtrlRef.current;
+      if (oc) {
+        if (!oc.shake()) return false;
+        lastShakeTimeRef.current = now;
+        try {
+          soundEngine.playTileSlideSound();
+        } catch {}
+        return true;
+      }
       lastShakeTimeRef.current = now;
 
       if (physicsEngineRef.current) {
@@ -394,16 +404,22 @@ export const MemoryJarCanvas = forwardRef<MemoryJarCanvasHandle, MemoryJarCanvas
           records.map((r) => r.id)
         );
         if (fresh.length) {
-          // 탄생 연출은 최근 7일 안에 쓰인 가장 새 기록 하나만. 연출 여부와 무관하게 한 번만 판정
-          markSeen(o.scope, fresh);
+          // 탄생 연출은 최근 7일 안에 쓰인 가장 새 기록 하나만.
+          // 연출하지 않을 것은 지금 '본 것'으로, 연출할 1개는 실제로 시작하는 순간 기록
+          // (화면 재생성 · 컨텍스트 복구로 두 번 마운트돼도 연출이 사라지거나 반복되지 않게)
           const now = Date.now();
           const recent = fresh.filter((id) => {
             const t = Date.parse(records.find((r) => r.id === id)?.createdAt || '');
             return Number.isFinite(t) && now - t < 7 * 86400000;
           });
-          if (recent.length) {
-            frozen = [recent[recent.length - 1]];
-            pendingBirthRef.current = frozen[0];
+          const chosen = recent.length ? recent[recent.length - 1] : null;
+          markSeen(
+            o.scope,
+            fresh.filter((id) => id !== chosen)
+          );
+          if (chosen) {
+            frozen = [chosen];
+            pendingBirthRef.current = chosen;
             pendingBirthAtRef.current = performance.now() + 700;
           }
         }
@@ -660,7 +676,8 @@ export const MemoryJarCanvas = forwardRef<MemoryJarCanvasHandle, MemoryJarCanvas
             const pend = pendingBirthRef.current;
             if (pend && orbCtrl.phase === 'idle' && !slideAnimRef.current?.active && currentTime >= pendingBirthAtRef.current) {
               pendingBirthRef.current = null;
-              orbCtrl.startBirth(pend);
+              const scope = orbRef.current?.scope;
+              if (orbCtrl.startBirth(pend) && scope) markSeen(scope, [pend]);
             }
           }
 
