@@ -597,6 +597,7 @@ export default function MemoryJarView({
           size: [0.75, 1.03, 1.3][index % 3],
           photoUrl: undefined,
           diary: maskedDiary,
+          sealed: true,
         };
       }
 
@@ -654,6 +655,8 @@ export default function MemoryJarView({
     }),
     [isCorkOpen, itemStyle]
   );
+  // 기억구슬: 탄생 연출 장부 · 최근 꺼낸 기억 범위 = 방 코드
+  const orbOptions = useMemo(() => ({ scope: roomCode }), [roomCode]);
 
   return (
     <motion.div
@@ -744,6 +747,7 @@ export default function MemoryJarView({
               ref={jarCanvasRef}
               pieces={waxPieces}
               options={jarRenderOptions}
+              orb={orbOptions}
               showInternalShakeButton={false}
               showSunlightBadge={false}
               showHint={false}

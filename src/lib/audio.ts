@@ -614,6 +614,46 @@ class SoundEngine {
     }
   }
 
+  // 5-1. 유리구슬 '팅' (기억구슬 선택 · 부딪힘 · 탄생). strength 0~1, sparkle=true 면 맑은 2음 반짝임
+  public playGlassTink(strength = 0.6, sparkle = false) {
+    try {
+      this.runWhenReady((ctx) => {
+        const now = ctx.currentTime;
+        const dest = this.getDestination(ctx);
+        const s = Math.min(1, Math.max(0.05, strength));
+        const base = 2350 + Math.random() * 500;
+        const partials: [number, number, number][] = sparkle
+          ? [[1568, 0.05, 0.0], [2093, 0.045, 0.09], [3136, 0.02, 0.09]]
+          : [[base, 0.05 * s, 0], [base * 2.76, 0.018 * s, 0]];
+        partials.forEach(([freq, peak, delay]) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          const t0 = now + delay;
+          const len = sparkle ? 1.1 : 0.22 + 0.12 * s;
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, t0);
+          gain.gain.setValueAtTime(0.0001, t0);
+          gain.gain.linearRampToValueAtTime(peak, t0 + 0.004);
+          gain.gain.exponentialRampToValueAtTime(0.0001, t0 + len);
+          osc.connect(gain);
+          gain.connect(dest);
+          osc.start(t0);
+          osc.stop(t0 + len + 0.02);
+          osc.onended = () => {
+            try {
+              osc.disconnect();
+              gain.disconnect();
+            } catch {
+              // ignore
+            }
+          };
+        });
+      });
+    } catch {
+      // ignore
+    }
+  }
+
   // 6. 우표 소인 쿵! 도장 타격음 (Deep stamp postmark thud)
   public playStampThudSound() {
     try {
