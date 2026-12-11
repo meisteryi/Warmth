@@ -265,8 +265,8 @@ export class SpaceView {
     this.disp.push(d);
   }
 
-  private async glb(name: string) {
-    const g = await loadGLB(`${MODEL_BASE}/env-${name}-${this.w.quality}.glb`, this.w.timing);
+  private async glb(name: string, quality: 'hi' | 'mobile' = this.w.quality) {
+    const g = await loadGLB(`${MODEL_BASE}/env-${name}-${quality}.glb`, this.w.timing);
     const root = g.scene.clone(true);
     root.traverse((o) => {
       const m = o as THREE.Mesh;
@@ -484,13 +484,14 @@ export class SpaceView {
    * 기지·패드 구역(반지름 FLAT)에는 큰 바위를 두지 않고 작은 자갈만, 높이는 terrainHeight 에 맞춰 반쯤 묻는다.
    */
   private async scatter(kind: TerrainKind) {
-    const g = await this.glb('rocks');
+    // 수백 개 인스턴스라 항상 저폴리(mobile) 바위를 쓴다 — hi 바위로는 화성 장면이 430만 삼각형이었다 (OQ-26)
+    const g = await this.glb('rocks', 'mobile');
     if (this.disposed) return;
     const variants = g.children.filter((o) => o.name.startsWith('ROCK_'));
     if (!variants.length) return;
     const tier = this.w.stage.tier;
-    const big = tier === 'high' ? 70 : tier === 'mid' ? 46 : 26;
-    const small = tier === 'high' ? 260 : tier === 'mid' ? 160 : 80;
+    const big = tier === 'high' ? 54 : tier === 'mid' ? 36 : 20;
+    const small = tier === 'high' ? 150 : tier === 'mid' ? 100 : 50;
     const tint = new THREE.Color(kind === 'mars' ? '#a0603e' : '#8d8984');
     const mtx = new THREE.Matrix4();
     const qq = new THREE.Quaternion();
@@ -506,6 +507,7 @@ export class SpaceView {
       const nb = Math.ceil(big / variants.length);
       const ns = Math.ceil(small / variants.length);
       const mats: THREE.Matrix4[] = [];
+      const pebbles: THREE.Matrix4[] = [];
       for (let i = 0; i < nb + ns; i++) {
         const isBig = i < nb;
         const a = rnd() * Math.PI * 2;
@@ -519,20 +521,25 @@ export class SpaceView {
         qq.setFromEuler(e);
         sv.set(sc * (0.8 + rnd() * 0.5), sc * (0.55 + rnd() * 0.3), sc * (0.8 + rnd() * 0.5));
         pv.set(x, terrainHeight(kind, x, z) + sv.y * 0.18, z);
-        mats.push(mtx.compose(pv, qq, sv).clone());
+        (isBig ? mats : pebbles).push(mtx.compose(pv, qq, sv).clone());
       }
       for (const m of meshes) {
         const mat = (m.material as THREE.MeshStandardMaterial).clone();
         mat.color.copy(tint);
-        const im = new THREE.InstancedMesh(m.geometry, mat, mats.length);
-        mats.forEach((mm, i) => im.setMatrixAt(i, mm));
-        im.instanceMatrix.needsUpdate = true;
-        im.castShadow = tier === 'high';
-        im.receiveShadow = tier === 'high';
-        im.name = `scatter_${vi}`;
-        im.computeBoundingSphere();
-        this.group.add(im);
-        this.own(() => (im.dispose(), mat.dispose()));
+        this.own(() => mat.dispose());
+        // 큰 바위만 그림자를 드리운다 (자갈은 그림자 패스 비용 대비 보이지 않음)
+        for (const [list, cast] of [[mats, tier === 'high'], [pebbles, false]] as const) {
+          if (!list.length) continue;
+          const im = new THREE.InstancedMesh(m.geometry, mat, list.length);
+          list.forEach((mm, i) => im.setMatrixAt(i, mm));
+          im.instanceMatrix.needsUpdate = true;
+          im.castShadow = cast;
+          im.receiveShadow = tier === 'high';
+          im.name = `scatter_${vi}`;
+          im.computeBoundingSphere();
+          this.group.add(im);
+          this.own(() => im.dispose());
+        }
       }
     });
   }
@@ -674,10 +681,11 @@ export class SpaceView {
   }
 
   private async asteroids() {
-    const g = await this.glb('rocks');
+    // hi 바위는 개당 수천 삼각형 — 고사양에서만 쓰고 개수도 줄인다 (소행성대 160만 → 약 100만, OQ-26)
+    const g = await this.glb('rocks', this.w.stage.tier === 'high' ? 'hi' : 'mobile');
     if (this.disposed) return;
     const variants = g.children.filter((o) => o.name.startsWith('ROCK_'));
-    const per = this.w.stage.tier === 'high' ? 40 : this.w.stage.tier === 'mid' ? 26 : 14;
+    const per = this.w.stage.tier === 'high' ? 26 : this.w.stage.tier === 'mid' ? 22 : 12;
     // 배치: 우주선 주변 반지름 16~90 m 껍질, 서로 겹치지 않게(경계 구 기준 거절 표집)
     const placed: { p: THREE.Vector3; r: number }[] = [];
     const field = new THREE.Group();

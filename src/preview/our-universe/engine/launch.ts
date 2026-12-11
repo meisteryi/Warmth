@@ -185,12 +185,31 @@ export async function launchCinematic(d: Director, names: [string, string]) {
     const cockTgt = seatsMid.clone().lerp(dash, 0.45).setY(Math.max(cp.y, seatsMid.y));
     const aboveD = (tgt: THREE.Vector3, el: number) => Math.max(2.2, (top + 0.45 - tgt.y) / Math.sin(THREE.MathUtils.degToRad(el)));
     d.caption('조종석', '나란히 앉은 두 사람');
-    await shot(cockTgt, 228, 38, aboveD(cockTgt, 38), 44, 2.0, { push: 0.06 });
+    if (ship.design === 'B') await shot(cockTgt, 228, 38, aboveD(cockTgt, 38), 44, 2.0, { push: 0.06 });
+    // A·C: 조종석 위가 금속 지붕(노즈)이고 앞 유리 너머는 계기판 뒷면이라 밖에서는 좌석이 보이지 않는다
+    //  → 실내 '어깨 너머' 시점으로 컷 (앱 조종석 보기와 같은 눈높이 — 지붕 아래). 이동 경로가 선체를 지나지 않게 컷으로만 들어가고 나온다
+    //  눈 위치는 18단계 '어깨 너머' 구도(A·B·C 검증)와 같은 계산: 계기판 뒤 0.85m, 데크 위 1.4m
+    const dHome = ship.parts.get('dashboard')?.homePos ?? V(0, cp.y, 0.4);
+    const deckY = dHome.y - 0.25;
+    //  C는 노즈 안쪽 센서 하우징이 데크+1.4m에 있어 화면을 검은 구로 가렸다 → 눈을 조금 낮추고 당긴다
+    const [eUp, eBack] = ship.design === 'C' ? [1.15, 0.75] : [1.4, 0.85];
+    const inEye = ship.group.localToWorld(V(0, deckY + eUp, dHome.z - eBack));
+    const inLook = ship.group.localToWorld(V(0, deckY + 0.42, dHome.z - 0.06));
+    if (ship.design !== 'B') {
+      // 실내는 가림 회피 해결기가 카메라를 밖으로 밀어내므로 무대 카메라를 직접 움직인다 (앱 조종석 보기와 동일)
+      //  궤도 컨트롤 최소거리(2.2m)가 트윈 뒤 카메라를 노즈콘 안으로 밀어내 아이보리 벽만 보였다 → 실내 컷 동안만 낮춘다 (카운트다운 전에 복구)
+      w.stage.controls.minDistance = 0.3;
+      w.stage.flyTo(inEye.clone().lerp(inLook, -0.06), inLook, 0.01, 52);
+      await d.wait(0.05);
+      w.stage.flyTo(inEye, inLook, 2.0, 50);
+    }
     await d.wait(2.0);
     // 2-5 계기판: 같은 자리에서 계기판 쪽으로 살짝 밀어 들어가며 화면 4개가 켜진 모습
     d.caption('계기판', '모든 시스템 정상');
     d.sfx('beep_soft', { pitch: 1.2 });
-    await shot(dash.clone().lerp(cockTgt, 0.25), 136, 42, aboveD(dash, 42), 40, 2.0);
+    if (ship.design === 'B') await shot(dash.clone().lerp(cockTgt, 0.25), 136, 42, aboveD(dash, 42), 40, 2.0);
+    // A·C: 같은 실내 시점에서 계기판 쪽으로 천천히 밀어 들어가 화면 4개
+    else w.stage.flyTo(inEye.clone().lerp(inLook, 0.22), inLook, 2.0, 44);
     await d.wait(2.0);
     // 2-6 이름과 엠블럼: 명판이 읽히는 중간 거리 (초근접 금지)
     const em = part('emblem');

@@ -547,6 +547,9 @@ def marsbase(coll):
     porthole(g, al + Vector((0, -0.49, 1.6)), (0, -1, 0), 0.1)
     g.add(box((0.05, 0.03, 0.3), al + Vector((0.28, -0.49, 1.15)), bevel=0.008), 'chrome')   # 손잡이
     g.add(box((0.14, 0.04, 0.1), al + Vector((-0.5, -0.47, 1.5)), bevel=0.008), 'glow_light')  # 상태등
+    # 받침대: 에어록이 지면에서 0.5m 떠 있던 단차 제거 (E-24) + 계단 최상단과 문턱을 잇는 문턱판
+    g.add(box((1.04, 0.86, 0.5), al + Vector((0, 0, 0.25)), bevel=0.02), 'hull_dark')
+    g.add(box((0.92, 0.16, 0.03), al + Vector((0, -0.5, 0.5)), bevel=0.006), 'titanium')
     out.append(g)
     # 계단 + 손잡이 (지면 → 에어록 0.5m)
     g = G('MS_stairs', coll, tuple(A + Vector((0, -3.0, 0))))

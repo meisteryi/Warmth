@@ -41,6 +41,7 @@ const COMMON: Record<string, Spec> = {
   steel_dark: { color: '#5d5e63', metal: 1, rough: 0.45 },
   gunmetal: { color: '#3a3b3f', metal: 1, rough: 0.38 },
   gold: { color: '#f2c9a2', metal: 1, rough: 0.2 },
+  tank_shell: { color: '#c3c6cc', metal: 1, rough: 0.4, brush: true },
   copper: { color: '#e0a07c', metal: 1, rough: 0.28 },
   rubber: { color: '#151517', metal: 0, rough: 0.82 },
   ceramic: { color: '#1b1b1e', metal: 0, rough: 0.62 },
@@ -164,6 +165,16 @@ export function createMatLib(design: DesignId, tier: QualityTier): MatLib {
         color: s.color, metalness: 0, roughness: 0.04, transparent: true, opacity: 0.22,
         envMapIntensity: 2.2, depthWrite: false, side: THREE.FrontSide, clearcoat: 1, clearcoatRoughness: 0.03,
       });
+      // 프레넬 알파 (OQ-22): 정면은 맑게(0.22), 가장자리로 갈수록 반사가 짙어져 '유리가 있다'가 읽히게
+      g.onBeforeCompile = (sh) => {
+        sh.fragmentShader = sh.fragmentShader.replace(
+          '#include <opaque_fragment>',
+          `#include <opaque_fragment>
+          float glassFres = pow(1.0 - saturate(abs(dot(normalize(normal), geometryViewDir))), 3.0);
+          gl_FragColor.a = mix(gl_FragColor.a, 0.78, glassFres);`,
+        );
+      };
+      g.customProgramCacheKey = () => 'glass_fresnel';
       g.name = name;
       return g;
     }
@@ -203,11 +214,12 @@ export function createMatLib(design: DesignId, tier: QualityTier): MatLib {
       void main(){
         float h = vW.y / uH;
         if (h > uReveal) discard;
+        // 과노출 방지 (OQ-17): 양면·가산 합성에서 겹쳐도 HDR 상한 1.6, 스캔라인 진폭 0.15 (계단 밴딩 완화)
         float f = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 1.8);
-        float scan = 0.55 + 0.45 * sin(vW.y * 60.0 - uTime * 4.0);
-        float edge = smoothstep(uReveal - 0.04, uReveal, h) * 2.5;
-        float a = (0.05 + 0.75 * f) * scan + edge;
-        gl_FragColor = vec4(uColor * (0.6 + f + edge), a * 0.85);
+        float scan = 0.85 + 0.15 * sin(vW.y * 42.0 - uTime * 4.0);
+        float edge = smoothstep(uReveal - 0.04, uReveal, h) * 1.4;
+        float a = min(0.8, (0.04 + 0.5 * f) * scan + edge * 0.6);
+        gl_FragColor = vec4(uColor * min(1.6, 0.45 + 0.8 * f + edge), a * 0.8);
       }`,
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
   });

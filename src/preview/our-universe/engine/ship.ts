@@ -177,7 +177,12 @@ export class ShipModel {
       const ud = o.userData;
       const mesh = o as THREE.Mesh;
       if (mesh.isMesh) {
-        const name = (mesh.material as THREE.Material).name || 'steel_dark';
+        let name = (mesh.material as THREE.Material).name || 'steel_dark';
+        // 연료 탱크 구체: 거울 크롬이면 환경 하이라이트가 점점이 박혀 '디스코볼'로 읽힌다 → 새틴 금속 (OQ-20)
+        if (key === 'fuel_tank' && name === 'chrome') {
+          mesh.geometry.computeBoundingSphere();
+          if ((mesh.geometry.boundingSphere?.radius ?? 0) > 0.25) name = 'tank_shell';
+        }
         const old = mesh.material as THREE.Material;
         mesh.material = this.mats.get(name);
         if (old !== mesh.material) old.dispose();
@@ -453,13 +458,14 @@ export class ShipModel {
 
   // ─────────────── 데칼 ───────────────
   private buildDecal(d: DecalInfo) {
-    const scale = d.kind.startsWith('screen') ? 280 : d.kind === 'note' ? 200 : 512;
+    // 이름·엠블럼 데칼: 발사 시네마틱 근접 컷에서도 글자 계단이 보이지 않게 1024px (모바일 768) (OQ-21)
+    const scale = d.kind.startsWith('screen') ? 280 : d.kind === 'note' ? 200 : this.tier === 'high' ? 1024 : 768;
     const c = document.createElement('canvas');
     c.width = Math.max(64, Math.round(scale * Math.min(2, d.w / Math.max(d.h, 0.01))));
     c.height = Math.max(32, Math.round(c.width * (d.h / d.w)));
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 4;
+    tex.anisotropy = 8;
     const mat = new THREE.MeshStandardMaterial({
       map: tex, transparent: true, depthWrite: false, metalness: d.kind.startsWith('screen') ? 0 : 0.85,
       roughness: 0.35, polygonOffset: true, polygonOffsetFactor: -2,

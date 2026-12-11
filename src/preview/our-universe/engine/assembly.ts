@@ -1357,6 +1357,9 @@ const SCRIPTS: Record<number, Script> = {
           const tip = pt.clone().add(pt.clone().setY(0).normalize().multiplyScalar(0.45)).add(V(0, 0.25, 0));
           a?.reach(tip, 0.9);
           const beam = pt.x >= 0 ? w.fx.beamL : w.fx.beamR;
+          // 이음선 중앙(x=0)을 넘으면 반대쪽 팔이 이어받는다 — 쉬는 팔의 빔은 끈다 (OQ-18: 빔 2줄이 동시에 남아 '직선 가이드'로 보였다)
+          (pt.x >= 0 ? w.fx.beamR : w.fx.beamL).mesh.visible = false;
+          (pt.x >= 0 ? armR : arm)?.park();
           beam.set(a ? a.tcpWorld() : tip, pt, 1, performance.now() / 1000);
           if (Math.random() < 0.6) w.fx.sparks.burst(pt, 3, 1.3, pt.clone().setY(0).normalize());
         }
@@ -1885,8 +1888,11 @@ const SCRIPTS: Record<number, Script> = {
       d.camFree(o.tgt, dist, az, el, dur, fov);
     };
     d.caption('계기판 장착 완료', '두 좌석 너머로 시스템을 깨워요');
-    shot(over(0), 1.3);
-    await d.wait(0.9);
+    // 장착 3/4 구도 → 어깨 너머: 보간 경로가 계기판 덮개를 관통해 흰 판이 화면을 가렸다 → 컷 후 천천히 밀기
+    shot(over(0, -0.25), 0.01);
+    await d.wait(0.05);
+    shot(over(0), 1.6);
+    await d.wait(1.0);
     d.caption(null);
     // 화면이 놓인 각도: 왼쪽(항법) · 가운데(추진) · 오른쪽(생명유지)
     const sx = [-0.32, 0, 0.32];
