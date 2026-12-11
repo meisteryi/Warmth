@@ -163,6 +163,44 @@ export class Director {
     if (this.skipping) return;
     this.w.frameOn(target, dist, az, el, dur, fov, subject === undefined ? this.subject : subject);
   }
+  /** 연출이 직접 계산한 구도 (가림 탐색 없이 그대로) — 좌석 너머 계기판처럼 높이를 계산해 둔 샷 */
+  camFree(target: THREE.Vector3, dist: number, az: number, el: number, dur = 1.2, fov?: number | null) {
+    if (this.skipping) return;
+    this.w.frameReq({ target: target.clone(), distance: dist, az, el, dur, fov, subject: null, free: true });
+  }
+  /**
+   * 날개가 카메라 쪽으로 뻗어 '바늘'처럼 겹쳐 보이지 않는 방위각 (OQ-25: 24단계에서 날개를 정면으로 겨눠 금색 막대처럼 보였다).
+   * 후보 중 설치된 날개 방위(와 그 반대편)에서 가장 먼 것을 고른다.
+   */
+  clearAz(cands: number[]) {
+    const ship = this.w.ship;
+    if (!ship) return cands[0];
+    const wingAz: number[] = [];
+    for (const k of ['wing_left', 'wing_right'] as PartKey[]) {
+      const part = ship.parts.get(k);
+      if (!part || !part.node.visible) continue;
+      const c = ship.partCenter(k);
+      if (Math.hypot(c.x, c.z) > 0.2) wingAz.push(THREE.MathUtils.radToDeg(Math.atan2(c.x, c.z)));
+    }
+    if (!wingAz.length) return cands[0];
+    const angDist = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180);
+    let best = cands[0];
+    let bestD = -1;
+    for (const c of cands) {
+      const dmin = Math.min(...wingAz.map((wa) => Math.min(angDist(c, wa), angDist(c, wa + 180))));
+      if (dmin > bestD + 8) {
+        bestD = dmin;
+        best = c;
+      }
+    }
+    return best;
+  }
+  /** 카메라 위치·주시점으로 직접 지정하는 고정 구도 */
+  camAt(pos: THREE.Vector3, tgt: THREE.Vector3, dur = 1.2, fov?: number | null) {
+    const off = pos.clone().sub(tgt);
+    const dist = off.length();
+    this.camFree(tgt, dist, THREE.MathUtils.radToDeg(Math.atan2(off.x, off.z)), THREE.MathUtils.radToDeg(Math.asin(off.y / dist)), dur, fov);
+  }
   async slowmo(scale: number, dur: number) {
     if (this.skipping || this.w.reduced) return;
     this.w.stage.timeScale = scale;
@@ -398,7 +436,7 @@ export class Director {
       if (keep) return;
       arm.track(false);
       arm.setGrip(0);
-      arm.rest();
+      arm.park();
     };
   }
 
@@ -511,6 +549,8 @@ export class Director {
     try {
       await this.w.ensureChunksFor(n);
       this.w.show(n - 1);
+      // 쓰지 않는 팔은 대기 자세로 (휴지 자세의 수평 전완이 시험 장면을 가렸다)
+      for (const a of Object.values(this.w.hangar.arms)) a.park();
       const pk = stageDef(n).partKey;
       if (pk && this.w.ship?.parts.has(pk)) this.subject = this.box(pk);
       this.hooks.onPhase?.('intro');
@@ -636,10 +676,12 @@ export class Director {
       const c = await this.newCase(n, size);
       const hoist = await this.newHoist();
       this.check();
-      const spot = new THREE.Vector3(0, 0, Math.max(2.75, 2.25 + c.outer.z / 2));
+      // 바닥 물체(카트·용접기·모니터 기둥·팔 받침)와 겹치지 않는 착지 자리
+      const spot = this.w.cam.freeSpot(new THREE.Vector3(0, 0, Math.max(2.75, 2.25 + c.outer.z / 2)), [{ x: 0, z: 0, hx: c.outer.x / 2, hz: c.outer.z / 2 }]);
       const scene = this.w.stage.scene;
       c.setLid(0);
       c.latches.forEach((_, i) => c.setLatch(i, 0));
+      c.setStraps(1);
       // 부품을 포장 자세로 케이스 안에 (케이스의 자식 → 함께 내려온다)
       if (ph) {
         ph.holder.position.copy(c.seat);
@@ -693,9 +735,12 @@ export class Director {
       this.track(glow, () => glow.dispose());
       await this.tween(1.1, (k) => {
         c.setLid(k);
-        glow.intensity = k * 6;
+        glow.intensity = k * 2.2;
       });
       this.sfx('clunk_light');
+      // 고정 벨트 버클을 풀어 뒤로 젖힌다
+      this.sfx('clamp', { gain: 0.45 });
+      await this.tween(0.6, (k) => c.setStraps(1 - k), easeOut);
       if (ph && def.partKey) {
         const p = ph.p;
         const ship = this.ship;
@@ -719,7 +764,14 @@ export class Director {
         const q0 = ph.holder.quaternion.clone();
         const qHome = new THREE.Quaternion();
         this.subject = new THREE.Box3().setFromCenterAndSize(liftTo, new THREE.Vector3().setScalar(ph.size.length()));
-        this.cam(liftTo.clone(), 2.2 + ph.size.length() * 1.1, 14, 10, 1.3);
+        // 세로 화면에선 회전하는 2m 날개를 담으려 해결기가 10m 뒤(용접기·모니터 너머)로 물러났다 →
+        // 케이스 바깥(벽 쪽)에서 우주선을 배경으로 올려다보는 고정 구도 (케이스와 작업대 사이엔 가릴 것이 없다)
+        {
+          const out = new THREE.Vector3(spot.x, 0, spot.z).normalize();
+          const back = Math.min(3.4, 7.6 - Math.hypot(spot.x, spot.z));
+          const camP = liftTo.clone().addScaledVector(out, Math.max(2.4, back)).setY(liftTo.y + 0.9);
+          this.camAt(camP, liftTo.clone().addScaledVector(out, -0.2), 1.3, 52);
+        }
         this.sfx('servo', { gain: 0.6 });
         this.sfx('whoosh', { gain: 0.5, delay: 0.3 });
         const spinQ = new THREE.Quaternion();
@@ -799,7 +851,15 @@ export class Director {
       const hoist = await this.newHoist();
       this.check();
       const scene = this.w.stage.scene;
-      const C = new THREE.Vector3(-0.5, 0, Math.max(2.9, 2.3 + c.outer.z / 2));
+      const C0 = new THREE.Vector3(-0.5, 0, Math.max(2.9, 2.3 + c.outer.z / 2));
+      // 케이스 + 스캔 받침대를 한 묶음으로, 바닥 물체와 겹치지 않는 자리로 (21단계 날개 케이스가 작업 카트를 관통하던 문제)
+      const psz0 = ph ? ph.size : size;
+      const pedOff = c.outer.x / 2 + 0.8 + Math.max(psz0.x, psz0.z) / 2;
+      const pedHalf = Math.max(0.35, Math.max(psz0.x, psz0.z) / 2 + 0.05);
+      const C = this.w.cam.freeSpot(C0, [
+        { x: 0, z: 0, hx: c.outer.x / 2, hz: c.outer.z / 2 },
+        { x: pedOff, z: 0.2, hx: pedHalf, hz: pedHalf },
+      ]);
       c.root.position.copy(C);
       c.setLid(1);
       c.latches.forEach((_, i) => c.setLatch(i, 1));
@@ -891,7 +951,11 @@ export class Director {
         await this.tween(0.4, (k) => (hoist.slack = 1 - k));
         hoist.detach();
         void this.tween(1.0, (k) => hoist.hangAt(above.clone().setY(above.y + k * 4)));
-      }
+        // 고정 벨트를 부품 위로 넘겨 버클 '딸깍'
+        await this.tween(0.6, (k) => c.setStraps(k), easeOut);
+        this.sfx('clamp', { gain: 0.45 });
+        this.hap('snap');
+      } else c.setStraps(1);
       // 뚜껑 닫힘 + 잠금쇠가 바깥쪽부터 차례로 '철컥'
       this.subject = caseBox.clone().translate(C);
       this.cam(C.clone().setY(c.bodyH), 2.2 + c.outer.x * 0.8, 6, 18, 1.0);
@@ -1174,7 +1238,7 @@ const SCRIPTS: Record<number, Script> = {
       d.sfx('click_fine');
     }
     arms.forEach((a) => {
-      a.rest();
+      a.park();
       a.setGrip(0);
     });
     await d.wait(1.0);
@@ -1245,7 +1309,7 @@ const SCRIPTS: Record<number, Script> = {
           w.fx.sparks.burst(bolts[i], 4, 0.6);
         },
       });
-      arm?.rest();
+      arm?.park();
       // 비틀림 테스트: 응력 라인이 골격을 타고 위로
       d.caption('비틀림 테스트', '추력 경로 정상');
       d.sfx('hum_on', { gain: 0.6 });
@@ -1300,8 +1364,8 @@ const SCRIPTS: Record<number, Script> = {
     });
     w.fx.beamL.mesh.visible = false;
     w.fx.beamR.mesh.visible = false;
-    arm?.rest();
-    armR?.rest();
+    arm?.park();
+    armR?.park();
     void d.slowmo(0.4, 0.6);
     d.sfx('steam');
     for (let i = 0; i < seam.length; i += 3) w.fx.smoke.jet(seam[i], seam[i].clone().setY(0).normalize().add(UP).normalize(), 2, 0.3, 0.05);
@@ -1623,7 +1687,7 @@ const SCRIPTS: Record<number, Script> = {
       },
     });
     w.fx.beamL.mesh.visible = false;
-    arm?.rest();
+    arm?.park();
     d.sfx('steam');
     await d.tween(2.0, (k) => bead.cool(1 - k));
     // 표면 마감: 반사광 스윕
@@ -1793,32 +1857,62 @@ const SCRIPTS: Record<number, Script> = {
   },
 
   // 18. 계기판 — 장착 + 시스템 부팅 + 진단
+  //  카메라 설계 (Phase 3): 좌석이 계기판을 가리던 문제 → 장면마다 시선이 좌석 위를 지나도록 높이를 계산한 전용 구도
+  //   ① 장착: 앞쪽 위 3/4 — 계기판이 데크 앞쪽으로 내려오는 경로와 두 좌석이 함께 보임(좌석은 계기판 뒤)
+  //   ② 부팅: 두 헤드레스트 너머 '어깨 위' 시점 — 시선이 헤드레스트 위 0.2m 이상으로 지나가는 높이, 켜는 시스템 쪽으로 이동
+  //   ③ 진단: 가운데 화면으로 천천히 다가가며 게이지 스윕
   18: async (d, n) => {
     const w = d.world;
     const ship = w.ship!;
     ship.screenBoot = 0;
+    ship.bootLevels = [0, 0, 0, 0];
     ship.redrawDecals('screen');
-    const { home } = await d._insert(n, 'dashboard', { el: 30 });
+    const { home } = await d._insert(n, 'dashboard', { el: 34, az: 28 });
     const p = d.part('dashboard');
-    d.cam(home, 1.6, 180, 16, 1.0);
-    let boot = 0;
+    // 우주선 좌표계(정면 = +Z) 기준 점들
+    const S = (x: number, y: number, z: number) => ship.group.localToWorld(V(x, y, z));
+    const deckY = ship.group.worldToLocal(home.clone()).y - 0.25;
+    const panelZ = ship.group.worldToLocal(home.clone()).z;
+    const panel = S(0, deckY + 0.42, panelZ - 0.06);
+    // 헤드레스트 너머 시점: 계기판 뒤 1.2m, 데크 위 1.75m (≈46° 내려다봄)
+    //  → 헤드레스트(데크+0.81) 위로 시선이 0.4m 이상 지나가 좌석이 화면 아래 가장자리에만 걸린다
+    const over = (x: number, push = 0) => ({ pos: S(x * 0.45, deckY + 1.75 - push * 0.4, panelZ - 1.2 + push * 0.45), tgt: panel.clone().add(ship.group.localToWorld(V(x * 0.8, 0, 0)).sub(ship.group.localToWorld(V(0, 0, 0)))) });
+    const shot = (o: { pos: THREE.Vector3; tgt: THREE.Vector3 }, dur: number, fov = 50) => {
+      const off = o.pos.clone().sub(o.tgt);
+      const dist = off.length();
+      const az = THREE.MathUtils.radToDeg(Math.atan2(off.x, off.z));
+      const el = THREE.MathUtils.radToDeg(Math.asin(off.y / dist));
+      d.camFree(o.tgt, dist, az, el, dur, fov);
+    };
+    d.caption('계기판 장착 완료', '두 좌석 너머로 시스템을 깨워요');
+    shot(over(0), 1.3);
+    await d.wait(0.9);
+    d.caption(null);
+    // 화면이 놓인 각도: 왼쪽(항법) · 가운데(추진) · 오른쪽(생명유지)
+    const sx = [-0.32, 0, 0.32];
     await d.step(n, 1, {
       onItem: (i) => {
-        d.sfx('boot', { pitch: 1 + i * 0.08 });
-        void d.tween(0.9, (k) => {
-          boot = Math.max(boot, (i + k) / 3);
-          ship.screenBoot = boot;
+        d.sfx('switch');
+        d.sfx('boot', { pitch: 1 + i * 0.08, delay: 0.15 });
+        d.hap('snap');
+        shot(over(sx[i] ?? 0, 0.45), 0.9);
+        void d.tween(1.1, (k) => {
+          ship.screenBoot = 1;
+          ship.bootLevels[i] = Math.max(ship.bootLevels[i], k);
+          if (i === 2) ship.bootLevels[3] = Math.max(ship.bootLevels[3], k);
           ship.redrawDecals('screen');
         });
       },
     });
     ship.screenBoot = 1;
+    ship.bootLevels = [1, 1, 1, 1];
     ship.redrawDecals('screen');
-    // 진단: 이미 설치된 장치 상태를 읽음
+    // 진단: 이미 설치된 장치 상태를 읽음 — 가운데 화면으로 다가가며 게이지 스윕
     const st = (k: PartKey) => (ship.isInstalled(k) ? '정상' : '—');
     d.caption('시스템 진단', `연료 ${st('fuel_tank')} · 엔진 ${st('engine_main')} · 전력 ${st('cockpit_floor')}`);
+    shot(over(0, 0.75), 2.2, 44);
     d.sfx('beep_ok');
-    await d.tween(1.6, (k) => (p.over.gauge = Math.sin(k * Math.PI)));
+    await d.tween(1.8, (k) => (p.over.gauge = Math.sin(k * Math.PI)));
     p.over.gauge = 0.3;
     d.hap('success');
     await d.wait(0.6);
@@ -1988,10 +2082,11 @@ const SCRIPTS: Record<number, Script> = {
     const w = d.world;
     const p = d.part('landing_gear');
     p.over.gear = 1;
-    const { home } = await d._insert(n, 'landing_gear', { el: 4 });
+    const gAz = d.clearAz([30, -30, 45, -45, 15, -15, 60]);
+    const { home } = await d._insert(n, 'landing_gear', { el: 4, az: gAz });
     const b = d.box('landing_gear');
     const line = [V(b.max.x + 0.4, b.max.y + 0.2, 0.6), V(Math.max(0.3, b.max.x * 0.6), b.max.y - 0.05, 0.3)];
-    d.cam(V(0, b.max.y * 0.6, 0), 3.4, 30, 6, 1.0);
+    d.cam(V(0, b.max.y * 0.6, 0), 3.4, gAz, 6, 1.0);
     await d.step(n, 1, { points: () => line, onItem: () => d.sfx('hydraulic_release', { gain: 0.5 }) });
     const hyd = d.loop('hydraulic_hold');
     let cyc = 0;

@@ -10,7 +10,7 @@ from mathutils import Vector, Matrix
 import kit
 from kit import (wrap_cyl, subdivide_long_edges, box, cylinder, lathe, solid_lathe, shell_patch, tube_path, strut,
                  hex_bolt, rivet, ring, torus, place, bm_merge, bevel_sharp, extrude_profile, airfoil_wing, TAU)
-from ship_common import (new_part, polar, D, bell, turbine, bolt_ring, bolt_ring_up, rivet_rows, seat, dashboard,
+from ship_common import (wing_detail, new_part, polar, D, bell, turbine, bolt_ring, bolt_ring_up, rivet_rows, seat, dashboard,
                          cockpit_floor, rcs_pod, nav_light, light_strip, decal_anchor)
 
 NAME = 'B'
@@ -240,7 +240,8 @@ def build(coll):
 
     # ── 12/13/14 동체 외장: 자오선 이음새 패널 + 원형 현창(좌우) / 등지느러미(후면)
     gap = D(0.7)
-    sectors = {'skin_left': (D(-88), D(28)), 'skin_rear': (D(32), D(148)), 'skin_right': (D(152), D(268))}
+    # 이음새: 세 패널이 맞닿도록(이전 4° 틈 → 앞 중앙에 6.6cm 세로 틈이 열려 내부가 보였다, QA OQ-09)
+    sectors = {'skin_left': (D(-90), D(30)), 'skin_rear': (D(30), D(150)), 'skin_right': (D(150), D(270))}
     for key, (ta, tb) in sectors.items():
         mid = (ta + tb) / 2
         p = new_part(key, polar(r_body(2.0), mid, 2.05), coll)
@@ -249,6 +250,8 @@ def build(coll):
             a0 = ta + (tb - ta) * i / nseg
             a1 = ta + (tb - ta) * (i + 1) / nseg
             p.add(shell_patch(r_body, Z_BODY0 + 0.004, Z_BODY1 - 0.004, a0 + gap, a1 - gap, 0.02, segs_z=24, bevel=0.005), 'hull')
+            # 이음새 뒤 받침 띠 — 패널 사이 홈은 남기고 안쪽 공동은 막는다 (역광에서 '검은 틈'으로 보이던 문제, E-23)
+            p.add(shell_patch(lambda z: r_body(z) - 0.019, Z_BODY0 + 0.01, Z_BODY1 - 0.01, a0 - D(1.6), a0 + D(1.6), 0.012, segs_z=12, bevel=0.002), 'hull_dark')
         # 골드 몰딩 라인 (레트로 차체 크롬 라인)
         p.add(shell_patch(lambda z: r_body(z) + 0.01, 1.66, 1.69, ta + gap, tb - gap, 0.014, bevel=0.004), 'gold')
         rv = kit._tmp()
@@ -299,7 +302,8 @@ def build(coll):
         parts[key] = p
 
     p = new_part('dashboard', (0, -0.5, Z_DECK + 0.08), coll)
-    dashboard(p, DOME_R - 0.06, Z_DECK + 0.09, D(-145), D(-35), screens=2, depth=0.18, height=0.2)
+    dome_r = lambda zz: DOME_R * math.sqrt(max(0.0, 1 - (max(0.0, zz - DOME_Z) / DOME_H) ** 2)) - 0.025
+    dashboard(p, DOME_R - 0.06, Z_DECK + 0.09, D(-145), D(-35), screens=3, depth=0.18, height=0.2, rmax=dome_r)
     parts['dashboard'] = p
 
     # ── 19 조종석 유리 돔 + 골드 베이스 링 + 꼭대기 피니얼
@@ -343,12 +347,26 @@ def build(coll):
             bmesh.ops.scale(wing, vec=(-1, 1, 1), verts=wing.verts)
             bmesh.ops.reverse_faces(wing, faces=wing.faces)
         bmesh.ops.translate(wing, vec=hinge + Vector((sx * 0.02, 0, 0)), verts=wing.verts)
+        wing_detail(p, wing, pv, (0, 1, 0), sx, line_mat='hull_dark')
         p.add(wing, 'ivory', pv)
         le = tube_path([hinge + Vector((sx * (0.02 + x), 0, a - 0.004)) for (a, b, x) in secs], 0.012, segs=10, smooth_corners=0.12)
         p.add(le, 'gold', pv)
         tip = hinge + Vector((sx * 0.75, 0, -0.86))
         p.add(place(lathe([(0.0, -0.2), (0.04, -0.15), (0.05, 0.05), (0.035, 0.18), (0.0, 0.24)], 16), tip, None, scale=(1, 0.8, 1)), 'accent', pv)
         p.add(place(cylinder(0.035, 1.1, kit.Q.seg_s, (0, 0, 0), bevel=0.012), hinge + Vector((sx * 0.01, 0, -0.03))), 'gold', pv)
+        # 힌지 너클 브래킷 3개 (선체 쪽 고정) + 볼트 — 날개가 무엇에 매달려 있는지 보이게
+        for zo in (-0.42, 0.0, 0.4):
+            bc = hinge + Vector((-sx * 0.018, 0, zo - 0.03))
+            p.add(box((0.07, 0.11, 0.09), bc, bevel=0.012), 'gunmetal')
+            for yo in (-0.035, 0.035):
+                bt = hex_bolt(0.007, 0.006)
+                place(bt, bc + Vector((-sx * 0.036, yo, 0)), (-sx, 0, 0))
+                p.add(bt, 'chrome')
+        # 유압 액추에이터: 선체 쪽 실린더 + 날개 쪽 로드
+        a0 = hinge + Vector((-sx * 0.05, 0.0, -0.75))
+        a1 = hinge + Vector((sx * 0.22, 0.0, -0.5))
+        p.add(strut(a0, a0.lerp(a1, 0.55), 0.016), 'gunmetal')
+        p.add(strut(a0.lerp(a1, 0.5), a1, 0.009), 'chrome', pv)
         parts[key] = p
 
     # ── 23 방향 조절 추진기 (대각 4곳, 골드 트림 블리스터)
@@ -367,7 +385,20 @@ def build(coll):
         pv = p.pivot(f'leg_{k}', hinge, axis=list(tang), props={'kind': 'gear', 'fold': -140, 'approach': list(ap), 'dist': 0.5})
         mid = hinge + (foot - hinge) * 0.55
         p.add(strut(hinge + (foot - hinge) * 0.1, mid, 0.042, segs=kit.Q.seg_s), 'ivory', pv)
-        p.add(strut(mid - (foot - hinge) * 0.05, foot + Vector((0, 0, 0.05)), 0.026, segs=kit.Q.seg_s), 'chrome', pv)
+        p.add(strut(mid - (foot - hinge) * 0.05, foot + Vector((0, 0, 0.05)), 0.03, segs=kit.Q.seg_s), 'chrome', pv)
+        # 토크 링크(가위형) + 유압 라인 + 보조 버팀대 — 가는 막대 한 줄이던 다리에 실제 기계 구조 (QA E-22)
+        dirv = (foot - hinge).normalized()
+        side = tang.normalized()
+        l0 = mid - dirv * 0.16 + side * 0.05
+        l2 = mid + dirv * 0.16 + side * 0.05
+        l1 = mid + side * 0.11
+        p.add(strut(l0, l1, 0.011, segs=8, sleeve=False), 'gunmetal', pv)
+        p.add(strut(l1, l2, 0.011, segs=8, sleeve=False), 'gunmetal', pv)
+        p.add(place(cylinder(0.014, 0.03, 10, (0, 0, 0)), l1, tang), 'chrome', pv)
+        hl = [hinge + dirv * 0.12 - side * 0.05, mid - dirv * 0.05 - side * 0.055, mid + dirv * 0.2 - side * 0.04, foot + Vector((0, 0, 0.12)) - side * 0.035]
+        p.add(tube_path(hl, 0.006, segs=6, smooth_corners=0.04), 'rubber', pv)
+        b0 = hinge + Vector((0, 0, -0.16)) - polar(1, t, 0) * 0.05
+        p.add(strut(b0, mid - dirv * 0.02, 0.018, segs=10), 'gunmetal', pv)
         p.add(place(torus(0.044, 0.008, 16, 6), mid, foot - hinge), 'gold', pv)
         p.add(place(cylinder(0.032, 0.07, 16, (0, 0, 0), bevel=0.006), hinge, tang), 'gold', pv)
         p.add(place(cylinder(0.012, 0.13, 12, (0, 0, 0)), hinge, tang), 'chrome', pv)
@@ -443,9 +474,21 @@ def build(coll):
             bmesh.ops.translate(fr, vec=(cx, cy, 2.15), verts=fr.verts)
             p.add(fr, 'gold', pv)
         hexpanel(sx * 0.4, hy + 0.08, pv1)
+        # 지지 암: 힌지 봉 → 패널 중심까지 이어지는 실제 연결 (QA E-05: 접힌 패널이 선체에서 떠 보임)
+        for dz in (-0.07, 0.07):
+            arm = box((0.26, 0.022, 0.022), (sx * 0.29, hy + 0.08 - 0.012, 2.15 + dz), bevel=0.006)
+            p.add(arm, 'chrome', pv1)
+        p.add(place(cylinder(0.03, 0.05, 16, (0, 0, 0), bevel=0.006), Vector((sx * 0.4, hy + 0.06, 2.15)), (0, 1, 0)), 'gold', pv1)
+        # 고정 받침: 선체 쪽 힌지 블록을 몸체에 붙이는 브래킷 2개
+        for dz in (-0.1, 0.1):
+            p.add(box((0.1, 0.06, 0.03), (sx * 0.13, hy + 0.03, 2.15 + dz), bevel=0.008), 'gunmetal')
         h2 = Vector((sx * 0.6, hy + 0.1, 2.15))
         pv2 = p.pivot(f'panel_{"l" if sx > 0 else "r"}', h2, axis=(0, 0, 1), props={'kind': 'solar2', 'fold': 180 * sx})
         hexpanel(sx * 0.8, hy + 0.1, pv2)
+        # 두 패널 사이 힌지 너클
+        p.add(place(cylinder(0.014, 0.2, 12, (0, 0, 0), bevel=0.003), h2), 'gold', pv1)
+        for dz in (-0.06, 0.06):
+            p.add(box((0.12, 0.018, 0.02), (sx * 0.66, hy + 0.1 - 0.012, 2.15 + dz), bevel=0.005), 'chrome', pv2)
     parts['solar'] = p
 
     # ── 28 엠블럼: 정면 원형 메달리온 (골드 톱니 테두리 + 각인 면)

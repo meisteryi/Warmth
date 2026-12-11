@@ -58,7 +58,7 @@ export function Btn({
       disabled={disabled}
       onClick={onClick}
       style={{
-        minHeight: small ? 34 : 46,
+        minHeight: small ? 40 : 46,
         padding: small ? '6px 12px' : '10px 18px',
         borderRadius: small ? 12 : 16,
         border: kind === 'ghost' ? `1px solid ${T.edge}` : 'none',
@@ -80,16 +80,18 @@ export function Btn({
   );
 }
 
-export function Chip({ active, children, onClick, disabled }: { active?: boolean; children: ReactNode; onClick?: () => void; disabled?: boolean }) {
+export function Chip({ active, children, onClick, disabled, ariaLabel }: { active?: boolean; children: ReactNode; onClick?: () => void; disabled?: boolean; ariaLabel?: string }) {
   return (
     <button
       type="button"
+      aria-label={ariaLabel}
       disabled={disabled}
       onClick={onClick}
       style={{
         flex: '0 0 auto',
-        minHeight: 36,
+        minHeight: 40,
         padding: '6px 13px',
+        whiteSpace: 'nowrap',
         borderRadius: 999,
         border: `1px solid ${active ? T.amber : T.edge}`,
         background: active ? 'rgba(232,178,126,0.18)' : 'rgba(255,255,255,0.03)',

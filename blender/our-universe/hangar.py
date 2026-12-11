@@ -110,6 +110,36 @@ def floor_and_walls(coll):
             g.add(shell_patch(lambda z: WALL_R + 0.12, z0 + 0.02, z1 - 0.02, t0 + 0.012, t1 - 0.012, 0.08, segs_t=4, segs_z=1, bevel=0.01), mat)
         # 벽 조명 띠 (따뜻한 간접광)
         g.add(shell_patch(lambda z: WALL_R + 0.02, 1.12, 1.14, t0 + 0.03, t1 - 0.03, 0.02, segs_t=4, segs_z=1, bevel=0), 'lamp_warm')
+    # Phase 3 (OQ-14): 무지 벽 → 배관 2줄 + 브래킷, 바닥 경고 걸레받이, 상부 환기 그릴
+    def _in_door(t):
+        return abs(((t - math.pi / 2 + math.pi) % TAU) - math.pi) < door_half + D(3)
+    t_start, t_end = math.pi / 2 + door_half + D(4), math.pi / 2 + TAU - door_half - D(4)
+    nseg = 64
+    for (zz, rr_, rad, mat) in ((0.62, WALL_R - 0.2, 0.055, 'chrome'), (0.82, WALL_R - 0.2, 0.04, 'copper'), (5.6, WALL_R - 0.22, 0.07, 'beam')):
+        pts = [polar(rr_, t_start + (t_end - t_start) * i / nseg, zz) for i in range(nseg + 1)]
+        g.add(tube_path(pts, rad, segs=10, smooth_corners=0.0), mat)
+    for k in range(ribs * 2):
+        t = TAU * (k + 0.5) / (ribs * 2)
+        if _in_door(t):
+            continue
+        # 배관 브래킷
+        for zz in (0.72, 5.6):
+            br = box((0.06, 0.28, 0.32 if zz < 1 else 0.18), (0, 0, 0), bevel=0.01)
+            place(br, polar(WALL_R - 0.12, t, zz), None, rot_z=t)
+            g.add(br, 'beam')
+        # 경고 걸레받이 (노랑/검정 교대)
+        for h in range(2):
+            ta, tb = t - TAU / (ribs * 4) + h * TAU / (ribs * 4), t + h * TAU / (ribs * 4)
+            g.add(shell_patch(lambda z: WALL_R - 0.04, 0.0, 0.16, ta + 0.002, tb - 0.002, 0.03, segs_t=2, segs_z=1, bevel=0), 'warn' if (k + h) % 2 else 'beam')
+    for k in range(0, ribs, 2):
+        tm = TAU * (k + 0.5) / ribs
+        if _in_door(tm):
+            continue
+        # 환기 그릴 (상부 패널)
+        g.add(shell_patch(lambda z: WALL_R - 0.0, 4.55, 5.25, tm - 0.07, tm + 0.07, 0.03, segs_t=3, segs_z=1, bevel=0.005), 'beam')
+        for i in range(6):
+            z0 = 4.62 + i * 0.1
+            g.add(shell_patch(lambda z: WALL_R - 0.04, z0, z0 + 0.045, tm - 0.062, tm + 0.062, 0.02, segs_t=3, segs_z=1, bevel=0), 'robot_joint')
     # 천장 트러스 링 + 방사형 빔
     for rr in (3.0, 6.0, 8.6):
         g.add(place(torus(rr, 0.09, 96 if rr > 5 else 64, 8), (0, 0, H)), 'beam')
@@ -316,10 +346,28 @@ def racks_and_props(coll):
             place(sh, c + Vector((0, 0, 0.3 + lvl * 0.8)), None, rot_z=rot)
             g1.add(sh, 'beam')
             for b in range(3):
-                bx = box((0.4, 0.4, 0.32), (0, 0, 0), bevel=0.03)
+                # 상자 3종(크기·재질) + 테이프 띠 + 라벨 (똑같은 큐브 30개 → OQ-14)
+                v = (k * 7 + lvl * 3 + b) % 5
+                sx_, sy_, sz_ = ((0.42, 0.4, 0.32), (0.36, 0.34, 0.42), (0.44, 0.38, 0.24), (0.3, 0.3, 0.3), (0.4, 0.36, 0.36))[v]
+                mat = ('crate', 'warn', 'crate_metal', 'crate', 'robot')[v]
                 off = Vector((math.cos(rot), math.sin(rot), 0)) * (-0.5 + b * 0.5)
-                place(bx, c + off + Vector((0, 0, 0.5 + lvl * 0.8)), None, rot_z=rot)
-                g1.add(bx, 'crate' if (b + lvl) % 2 else 'warn')
+                base_z = 0.3 + lvl * 0.8 + 0.025
+                ctr = c + off + Vector((0, 0, base_z + sz_ / 2))
+                yaw = rot + (((k + b + lvl) % 3) - 1) * 0.08
+                bx = box((sx_, sy_, sz_), (0, 0, 0), bevel=0.02)
+                place(bx, ctr, None, rot_z=yaw)
+                g1.add(bx, mat)
+                if mat in ('crate', 'robot'):
+                    tp = box((0.07, sy_ + 0.006, sz_ + 0.006), (0, 0, 0))
+                    place(tp, ctr, None, rot_z=yaw)
+                    g1.add(tp, 'accent' if v % 2 else 'wall_panel')
+                lb = box((sx_ * 0.45, 0.006, sz_ * 0.35), (0, 0, 0))
+                nrm = Vector((-math.sin(yaw), math.cos(yaw), 0))
+                # 라벨은 격납고 중심 쪽 면
+                if nrm.dot(-c) < 0:
+                    nrm = -nrm
+                place(lb, ctr + nrm * (sy_ / 2 + 0.003) + Vector((0, 0, sz_ * 0.12)), None, rot_z=yaw)
+                g1.add(lb, 'wall_panel')
         for s in (-0.78, 0.78):
             off = Vector((math.cos(rot), math.sin(rot), 0)) * s
             g1.add(box((0.05, 0.6, 2.4), (0, 0, 0), bevel=0.01) if False else place(box((0.05, 0.6, 2.4), (0, 0, 0), bevel=0.01), c + off + Vector((0, 0, 1.2)), None, rot_z=rot), 'beam')
@@ -338,9 +386,32 @@ def racks_and_props(coll):
     g2.add(cylinder(0.06, 0.25, 16, c + Vector((0.25, 0.05, 1.0)), bevel=0.01), 'warn')   # 드릴
     g2.add(box((0.2, 0.06, 0.06), c + Vector((0.32, 0.05, 1.1)), bevel=0.01), 'robot_joint')
     c2 = polar(3.5, D(-62), 0)
-    g2.add(box((0.6, 0.45, 0.8), c2 + Vector((0, 0, 0.4)), bevel=0.04), 'robot_joint')
-    g2.add(box((0.4, 0.02, 0.25), c2 + Vector((0, -0.23, 0.55)), bevel=0.01), 'screen')
-    g2.add(place(torus(0.25, 0.06, 32, 10), c2 + Vector((0.6, 0, 0.3)), (1, 0, 0)), 'copper')
+    # 용접기: 바퀴 달린 본체 + 손잡이 + 전면 패널(화면·다이얼 2) + 측면 통풍구 + 경고 띠 (민짜 검은 큐브 → OQ-10)
+    g2.add(box((0.6, 0.45, 0.68), c2 + Vector((0, 0, 0.46)), bevel=0.04), 'robot_joint')
+    g2.add(box((0.62, 0.47, 0.05), c2 + Vector((0, 0, 0.14)), bevel=0.01), 'warn')
+    for sx in (-0.24, 0.24):
+        for sy in (-0.16, 0.16):
+            g2.add(place(cylinder(0.055, 0.04, 14, (0, 0, 0)), c2 + Vector((sx, sy, 0.06)), (1, 0, 0)), 'rubber')
+            g2.add(box((0.05, 0.05, 0.05), c2 + Vector((sx, sy, 0.1)), bevel=0.005), 'chrome')
+    for sx in (-0.24, 0.24):
+        g2.add(cylinder(0.014, 0.2, 8, c2 + Vector((sx, 0.12, 0.88))), 'chrome')
+    g2.add(place(cylinder(0.016, 0.5, 8, (0, 0, 0)), c2 + Vector((0, 0.12, 0.98)), (1, 0, 0)), 'chrome')
+    g2.add(box((0.4, 0.02, 0.2), c2 + Vector((0, -0.23, 0.62)), bevel=0.01), 'screen')
+    for dx in (-0.12, 0.12):
+        g2.add(place(cylinder(0.035, 0.03, 16, (0, 0, 0)), c2 + Vector((dx, -0.235, 0.38)), (0, 1, 0)), 'chrome')
+    for i in range(4):
+        g2.add(box((0.006, 0.3, 0.025), c2 + Vector((0.302, 0, 0.5 + i * 0.06))), 'beam')
+    # 케이블 릴: A형 받침 + 플랜지 2장 + 감긴 동선 + 축 (바닥에 서 있다)
+    rc = c2 + Vector((0.72, 0.05, 0))
+    for sy in (-0.11, 0.11):
+        g2.add(place(cylinder(0.27, 0.02, 28, (0, 0, 0)), rc + Vector((0, sy, 0.32)), (0, 1, 0)), 'beam')
+        g2.add(strut(rc + Vector((-0.2, sy * 1.25, 0.0)), rc + Vector((0, sy * 1.25, 0.32)), 0.018, segs=6, sleeve=False), 'chrome')
+        g2.add(strut(rc + Vector((0.2, sy * 1.25, 0.0)), rc + Vector((0, sy * 1.25, 0.32)), 0.018, segs=6, sleeve=False), 'chrome')
+    g2.add(place(cylinder(0.2, 0.2, 28, (0, 0, 0)), rc + Vector((0, 0, 0.32)), (0, 1, 0)), 'copper')
+    g2.add(place(cylinder(0.025, 0.3, 10, (0, 0, 0)), rc + Vector((0, 0, 0.32)), (0, 1, 0)), 'chrome')
+    g2.add(box((0.46, 0.34, 0.02), rc + Vector((0, 0, 0.01)), bevel=0.005), 'beam')
+    # 용접기 → 릴 케이블
+    g2.add(tube_path([c2 + Vector((0.2, -0.235, 0.3)), c2 + Vector((0.4, -0.3, 0.05)), rc + Vector((-0.15, -0.2, 0.03)), rc + Vector((0, 0, 0.12))], 0.018, segs=8, smooth_corners=0.6), 'rubber')
     groups.append(g2)
     # life_3: 행잉 배너 고리 + 추가 조명 타워 + 탐사 깃발 (20단계 이후)
     g3 = Group('life_3', coll, (0, 0, 0), {'life': 3})

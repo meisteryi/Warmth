@@ -10,30 +10,30 @@
    "engine_left": 27716,
    "engine_right": 27716,
    "skin_lower": 14460,
-   "skin_left": 19936,
-   "skin_rear": 87268,
-   "skin_right": 19936,
+   "skin_left": 21048,
+   "skin_rear": 88708,
+   "skin_right": 21048,
    "cockpit_floor": 13366,
    "seat_1": 2904,
    "seat_2": 2904,
-   "dashboard": 5416,
+   "dashboard": 19740,
    "canopy": 9276,
    "nose": 22688,
-   "wing_left": 1688,
-   "wing_right": 1688,
+   "wing_left": 7756,
+   "wing_right": 7756,
    "rcs": 6768,
    "landing_gear": 18544,
    "antenna": 3880,
    "lights": 6322,
    "solar": 2704,
    "emblem": 15668,
-   "_total": 439884
+   "_total": 470008
   },
   "bytes": {
-   "structure": 1310072,
-   "hull": 1062668,
-   "cockpit": 447776,
-   "systems": 571392
+   "structure": 1309880,
+   "hull": 1090320,
+   "cockpit": 572688,
+   "systems": 712892
   }
  },
  "mobile": {
@@ -47,30 +47,30 @@
    "engine_left": 11038,
    "engine_right": 11038,
    "skin_lower": 5468,
-   "skin_left": 5340,
-   "skin_rear": 28824,
-   "skin_right": 5340,
+   "skin_left": 5800,
+   "skin_rear": 29256,
+   "skin_right": 5800,
    "cockpit_floor": 3230,
    "seat_1": 1744,
    "seat_2": 1744,
-   "dashboard": 2900,
+   "dashboard": 12624,
    "canopy": 4654,
    "nose": 10000,
-   "wing_left": 1100,
-   "wing_right": 1100,
+   "wing_left": 5248,
+   "wing_right": 5248,
    "rcs": 1968,
    "landing_gear": 10800,
    "antenna": 2136,
    "lights": 3622,
    "solar": 1648,
    "emblem": 13212,
-   "_total": 170916
+   "_total": 190288
   },
   "bytes": {
-   "structure": 662308,
-   "hull": 454216,
-   "cockpit": 266948,
-   "systems": 473196
+   "structure": 662056,
+   "hull": 470816,
+   "cockpit": 377056,
+   "systems": 570292
   }
  }
 }

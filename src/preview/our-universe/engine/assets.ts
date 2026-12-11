@@ -24,7 +24,13 @@ export function loadGLB(url: string, timing?: Record<string, number>): Promise<G
   let p = cache.get(url);
   if (!p) {
     const t0 = performance.now();
-    p = getLoader().loadAsync(url).then((g) => {
+    // 느린·끊기는 네트워크: 실패하면 잠시 쉬었다가 두 번 더 받는다 (한 번의 실패로 연출 전체가 멈추지 않게)
+    const attempt = (left: number): Promise<GLTF> =>
+      getLoader().loadAsync(url).catch((e) => {
+        if (left <= 0) throw e;
+        return new Promise<GLTF>((res, rej) => setTimeout(() => attempt(left - 1).then(res, rej), (3 - left) * 900 + 600));
+      });
+    p = attempt(2).then((g) => {
       if (timing) timing[url.split('/').pop() as string] = Math.round(performance.now() - t0);
       return g;
     });

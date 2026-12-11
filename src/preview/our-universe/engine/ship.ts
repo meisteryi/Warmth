@@ -99,6 +99,11 @@ export class ShipModel {
   engraveK = 1;
   initialsK = 1;
   screenBoot = 1;
+  /** 시스템별 부팅 정도 (항법·추진·생명유지·통신) — 18단계가 하나씩 켠다 */
+  bootLevels = [1, 1, 1, 1];
+  /** 화면 애니메이션 시간 */
+  private screenT = 0;
+  private screenAcc = 0;
 
   constructor(
     readonly design: DesignId,
@@ -136,6 +141,8 @@ export class ShipModel {
       this.applyVisibility();
       if (this.custom) this.applyCustom(this.custom);
     });
+    // 실패한 약속을 남겨 두면 이후 모든 연출이 같은 실패를 되풀이한다 — 지워서 다음 요청이 다시 받게
+    p.catch(() => this.loading.delete(chunk));
     this.loading.set(chunk, p);
     return p;
   }
@@ -358,6 +365,30 @@ export class ShipModel {
         if (on) f.update(dt, t, thr);
       }
     }
+    // 계기판 화면: 켜져 있으면 초당 10번 다시 그린다 (심박·항로 점이 흐름)
+    const dash = this.parts.get('dashboard');
+    if (dash && dash.node.visible && this.screenBoot > 0) {
+      this.screenT += dt;
+      this.screenAcc += dt;
+      if (this.screenAcc > 0.1) {
+        this.screenAcc = 0;
+        for (const d of dash.decals) if (d.kind.startsWith('screen')) this.drawDecal(d);
+      }
+    }
+    // 부팅 표시등: 시스템이 켜지면 초록, 아니면 어두운 유리
+    if (dash) {
+      for (const pv of dash.pivots.values()) {
+        if (pv.kind !== 'lamp') continue;
+        const i = Number(pv.name.split('_').pop());
+        const on = Math.min(this.screenBoot, this.bootLevels[i] ?? 1) > 0.34;
+        if (pv.node.userData.lampOn === on) continue;
+        pv.node.userData.lampOn = on;
+        pv.node.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (m.isMesh) m.material = this.mats.get(on ? 'nav_green' : 'glass');
+        });
+      }
+    }
     // 스핀업/다운 관성
     const tgt = this.spin.on ? 1 : 0;
     this.spin.k += (tgt - this.spin.k) * Math.min(1, dt * 1.2);
@@ -422,7 +453,7 @@ export class ShipModel {
 
   // ─────────────── 데칼 ───────────────
   private buildDecal(d: DecalInfo) {
-    const scale = d.kind.startsWith('screen') ? 160 : 512;
+    const scale = d.kind.startsWith('screen') ? 280 : d.kind === 'note' ? 200 : 512;
     const c = document.createElement('canvas');
     c.width = Math.max(64, Math.round(scale * Math.min(2, d.w / Math.max(d.h, 0.01))));
     c.height = Math.max(32, Math.round(c.width * (d.h / d.w)));
@@ -513,7 +544,11 @@ export class ShipModel {
     } else if (d.kind === 'logo') {
       drawEmblem(g, W, H, cust?.emblem ?? 'star', this.engraveK);
     } else if (d.kind.startsWith('screen')) {
-      drawScreen(g, W, H, Number(d.kind.split('_')[1] ?? 0), this.screenBoot);
+      const idx = Number(d.kind.split('_')[1] ?? 0);
+      const lvl = this.bootLevels[Math.min(idx, this.bootLevels.length - 1)] ?? 1;
+      drawScreen(g, W, H, idx, Math.min(this.screenBoot, lvl), this.screenT, (cust?.initials ?? ['J', 'H']) as [string, string]);
+    } else if (d.kind === 'note') {
+      drawNote(g, W, H, (cust?.initials ?? ['J', 'H']) as [string, string]);
     }
     d.tex.needsUpdate = true;
   }
@@ -625,54 +660,240 @@ function drawEmblem(g: CanvasRenderingContext2D, W: number, H: number, id: strin
   g.restore();
 }
 
-function drawScreen(g: CanvasRenderingContext2D, W: number, H: number, idx: number, boot: number) {
-  g.fillStyle = '#04080b';
+/**
+ * 계기판 화면 — 시스템별(항법·추진·생명유지·통신) 실제로 움직이는 화면.
+ * boot: 0(꺼짐) → 0.35(부팅 로고·진행 막대) → 1(정상 화면). t: 시간(초) — 파형·심박이 흐른다.
+ */
+function drawScreen(g: CanvasRenderingContext2D, W: number, H: number, idx: number, boot: number, t: number, initials: [string, string]) {
+  g.fillStyle = '#03070a';
   g.fillRect(0, 0, W, H);
-  if (boot <= 0) return;
-  const a = Math.min(1, boot * 1.5);
-  g.globalAlpha = a;
-  const glow = '#7fd3e0';
+  if (boot <= 0) {
+    // 꺼진 화면의 은은한 반사
+    const gr = g.createLinearGradient(0, 0, W, H);
+    gr.addColorStop(0, 'rgba(255,255,255,0.05)');
+    gr.addColorStop(0.5, 'rgba(255,255,255,0)');
+    g.fillStyle = gr;
+    g.fillRect(0, 0, W, H);
+    return;
+  }
+  const sys = Math.min(idx, 3);
+  const glow = ['#7fd3e0', '#ffc27a', '#a6e8bf', '#b9a6ff'][sys];
+  const title = ['항법 NAV', '추진 PROP', '생명유지 LIFE', '통신 COMMS'][sys];
+  const fs = (k: number) => `${Math.round(H * k)}px "Pretendard", system-ui, sans-serif`;
+  g.save();
+  // 바탕 격자
+  g.globalAlpha = Math.min(1, boot * 2) * 0.18;
   g.strokeStyle = glow;
-  g.fillStyle = glow;
-  g.lineWidth = 1.2;
-  if (boot < 0.35) {
-    g.font = `600 ${H * 0.16}px monospace`;
-    g.textAlign = 'center';
-    g.fillText('ONGI OS', W / 2, H / 2);
-    g.fillRect(W * 0.2, H * 0.68, W * 0.6 * (boot / 0.35), H * 0.04);
-  } else if (idx % 3 === 0) {
+  g.lineWidth = 1;
+  for (let x = 0; x < W; x += W / 12) {
     g.beginPath();
-    for (let i = 0; i <= 40; i++) {
-      const x = (i / 40) * W;
-      const y = H * 0.55 + Math.sin(i * 0.6 + boot * 12) * H * 0.18 * Math.min(1, (boot - 0.35) * 3);
-      if (i) g.lineTo(x, y);
+    g.moveTo(x, 0);
+    g.lineTo(x, H);
+    g.stroke();
+  }
+  for (let y = 0; y < H; y += H / 6) {
+    g.beginPath();
+    g.moveTo(0, y);
+    g.lineTo(W, y);
+    g.stroke();
+  }
+  g.globalAlpha = 1;
+  g.fillStyle = glow;
+  g.strokeStyle = glow;
+  if (boot < 0.35) {
+    const k = boot / 0.35;
+    g.font = fs(0.2);
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.shadowColor = glow;
+    g.shadowBlur = 10;
+    g.fillText('ONGI OS', W / 2, H * 0.42);
+    g.shadowBlur = 0;
+    g.strokeRect(W * 0.2, H * 0.66, W * 0.6, H * 0.07);
+    g.fillRect(W * 0.2, H * 0.66, W * 0.6 * k, H * 0.07);
+    g.font = fs(0.09);
+    g.fillText(title, W / 2, H * 0.86);
+    g.restore();
+    return;
+  }
+  const k = Math.min(1, (boot - 0.35) / 0.65);
+  g.globalAlpha = 0.35 + k * 0.65;
+  // 머리줄
+  g.font = fs(0.12);
+  g.textAlign = 'left';
+  g.textBaseline = 'top';
+  g.fillText(title, W * 0.05, H * 0.05);
+  g.textAlign = 'right';
+  g.fillStyle = k >= 1 ? '#9ff0b4' : glow;
+  g.fillText(k >= 1 ? '● 정상' : '◌ 점검', W * 0.95, H * 0.05);
+  g.fillStyle = glow;
+  g.lineWidth = Math.max(1.5, H * 0.012);
+  if (sys === 0) {
+    // 항로: 지구 → 목적지, 진행 점이 흐른다 + 방위 고리
+    const ax = W * 0.12, ay = H * 0.78, bx = W * 0.62, by = H * 0.3;
+    g.setLineDash([H * 0.03, H * 0.03]);
+    g.beginPath();
+    g.moveTo(ax, ay);
+    g.quadraticCurveTo(W * 0.2, H * 0.3, bx, by);
+    g.stroke();
+    g.setLineDash([]);
+    g.beginPath();
+    g.arc(ax, ay, H * 0.05, 0, Math.PI * 2);
+    g.fill();
+    const u = (t * 0.15) % 1;
+    const px = (1 - u) * (1 - u) * ax + 2 * (1 - u) * u * W * 0.2 + u * u * bx;
+    const py = (1 - u) * (1 - u) * ay + 2 * (1 - u) * u * H * 0.3 + u * u * by;
+    g.fillStyle = '#ffffff';
+    g.beginPath();
+    g.arc(px, py, H * 0.025, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = glow;
+    // 별 표지
+    g.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const a = -Math.PI / 2 + (i * Math.PI) / 5;
+      const r = i % 2 ? H * 0.025 : H * 0.06;
+      g.lineTo(bx + Math.cos(a) * r, by + Math.sin(a) * r);
+    }
+    g.fill();
+    const cx = W * 0.82, cy = H * 0.62, cr = H * 0.22;
+    g.beginPath();
+    g.arc(cx, cy, cr, 0, Math.PI * 2);
+    g.stroke();
+    const hd = Math.sin(t * 0.4) * 0.4;
+    g.beginPath();
+    g.moveTo(cx, cy);
+    g.lineTo(cx + Math.sin(hd) * cr * 0.9, cy - Math.cos(hd) * cr * 0.9);
+    g.stroke();
+    g.font = fs(0.09);
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('N', cx, cy - cr - H * 0.06);
+    g.textAlign = 'left';
+    g.fillText(`HDG ${(42 + hd * 30).toFixed(0).padStart(3, '0')}°`, W * 0.05, H * 0.9);
+  } else if (sys === 1) {
+    // 엔진 3기 추력 막대 + 연료 호
+    const labels = ['L', 'M', 'R'];
+    for (let i = 0; i < 3; i++) {
+      const x = W * (0.08 + i * 0.15);
+      const v = k * (0.62 + 0.1 * Math.sin(t * 3 + i * 1.7) + (i === 1 ? 0.18 : 0));
+      g.strokeRect(x, H * 0.28, W * 0.09, H * 0.52);
+      g.fillRect(x, H * 0.28 + H * 0.52 * (1 - v), W * 0.09, H * 0.52 * v);
+      g.font = fs(0.09);
+      g.textAlign = 'center';
+      g.textBaseline = 'top';
+      g.fillText(labels[i], x + W * 0.045, H * 0.84);
+    }
+    const cx = W * 0.76, cy = H * 0.62, cr = H * 0.25;
+    g.globalAlpha *= 0.4;
+    g.beginPath();
+    g.arc(cx, cy, cr, Math.PI * 0.8, Math.PI * 2.2);
+    g.stroke();
+    g.globalAlpha = 0.35 + k * 0.65;
+    g.lineWidth = H * 0.04;
+    g.beginPath();
+    g.arc(cx, cy, cr, Math.PI * 0.8, Math.PI * (0.8 + 1.4 * k));
+    g.stroke();
+    g.font = fs(0.14);
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(`${Math.round(k * 100)}%`, cx, cy);
+    g.font = fs(0.08);
+    g.fillText('FUEL', cx, cy + H * 0.14);
+  } else if (sys === 2) {
+    // 두 사람의 심박 (이니셜) + 산소·온도
+    for (let i = 0; i < 2; i++) {
+      const y0 = H * (0.36 + i * 0.27);
+      g.font = fs(0.11);
+      g.textAlign = 'left';
+      g.textBaseline = 'middle';
+      g.fillText(initials[i], W * 0.05, y0);
+      g.beginPath();
+      for (let s = 0; s <= 60; s++) {
+        const x = W * 0.14 + (s / 60) * W * 0.5;
+        const ph = (s / 60) * 3 - t * (1.1 + i * 0.13);
+        const f = ph - Math.floor(ph);
+        const beat = f < 0.08 ? Math.sin((f / 0.08) * Math.PI) * (f < 0.04 ? -0.35 : 1) : 0;
+        const y = y0 - beat * H * 0.1 * k;
+        if (s) g.lineTo(x, y);
+        else g.moveTo(x, y);
+      }
+      g.stroke();
+      g.fillText('♥', W * 0.67, y0);
+    }
+    g.textAlign = 'right';
+    g.font = fs(0.1);
+    g.fillText('O₂ 21%', W * 0.95, H * 0.38);
+    g.fillText('22.0°C', W * 0.95, H * 0.62);
+    g.font = fs(0.085);
+    g.fillText('두 사람 탑승', W * 0.95, H * 0.88);
+  } else {
+    // 통신: 신호 막대 + 파형
+    for (let i = 0; i < 5; i++) {
+      const on = k * 5 > i;
+      g.globalAlpha = on ? 1 : 0.25;
+      g.fillRect(W * (0.07 + i * 0.07), H * (0.8 - i * 0.1), W * 0.045, H * (0.08 + i * 0.1));
+    }
+    g.globalAlpha = 1;
+    g.beginPath();
+    for (let s = 0; s <= 50; s++) {
+      const x = W * 0.48 + (s / 50) * W * 0.47;
+      const y = H * 0.58 + Math.sin(s * 0.5 + t * 5) * Math.sin(s * 0.11 + t) * H * 0.16 * k;
+      if (s) g.lineTo(x, y);
       else g.moveTo(x, y);
     }
     g.stroke();
-    g.font = `${H * 0.11}px monospace`;
+    g.font = fs(0.09);
     g.textAlign = 'left';
-    g.fillText('THRUST  OK', W * 0.06, H * 0.18);
-  } else if (idx % 3 === 1) {
-    g.beginPath();
-    g.arc(W / 2, H / 2, H * 0.32, 0, Math.PI * 2);
-    g.stroke();
-    g.beginPath();
-    g.moveTo(W / 2, H / 2);
-    const ang = boot * 9;
-    g.lineTo(W / 2 + Math.cos(ang) * H * 0.32, H / 2 + Math.sin(ang) * H * 0.32);
-    g.stroke();
-    g.fillRect(W / 2 + H * 0.15, H / 2 - H * 0.1, 4, 4);
-  } else {
-    const items = ['FUEL', 'POWER', 'COMMS', 'LIFE'];
-    g.font = `${H * 0.11}px monospace`;
-    g.textAlign = 'left';
-    items.forEach((s, i) => {
-      const ok = boot > 0.45 + i * 0.12;
-      g.fillStyle = glow;
-      g.fillText(s, W * 0.08, H * (0.24 + i * 0.2));
-      g.fillStyle = ok ? '#9ff0b4' : '#3a5560';
-      g.fillRect(W * 0.62, H * (0.17 + i * 0.2), W * 0.28 * (ok ? 1 : 0.3), H * 0.08);
-    });
+    g.fillText('지구 기지 · 연결됨', W * 0.05, H * 0.9);
   }
-  g.globalAlpha = 1;
+  // 위→아래로 지나가는 스캔 라인
+  g.globalAlpha = 0.12;
+  g.fillStyle = '#ffffff';
+  const sy = ((t * 0.35) % 1) * H;
+  g.fillRect(0, sy, W, H * 0.04);
+  g.restore();
+}
+
+/** 계기판 위 폴라로이드 메모 — 두 사람의 첫 항해 */
+function drawNote(g: CanvasRenderingContext2D, W: number, H: number, initials: [string, string]) {
+  g.fillStyle = '#f4eee2';
+  g.fillRect(0, 0, W, H);
+  const m = W * 0.08;
+  const ph = H * 0.68;
+  const sky = g.createLinearGradient(0, m, 0, m + ph);
+  sky.addColorStop(0, '#1b2440');
+  sky.addColorStop(1, '#4a3b55');
+  g.fillStyle = sky;
+  g.fillRect(m, m, W - m * 2, ph);
+  // 별
+  g.fillStyle = 'rgba(255,240,220,0.9)';
+  for (let i = 0; i < 14; i++) {
+    const x = m + ((i * 37) % 97) / 97 * (W - m * 2);
+    const y = m + ((i * 53) % 71) / 71 * ph * 0.6;
+    g.fillRect(x, y, W * 0.012, W * 0.012);
+  }
+  // 초승달 + 두 사람 실루엣
+  g.fillStyle = '#ffe3b0';
+  g.beginPath();
+  g.arc(W * 0.72, m + ph * 0.28, W * 0.09, 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = '#2a2140';
+  g.beginPath();
+  g.arc(W * 0.75, m + ph * 0.25, W * 0.08, 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = '#120f1c';
+  g.fillRect(m, m + ph * 0.86, W - m * 2, ph * 0.14);
+  for (const [x, s] of [[0.4, 1], [0.55, 0.92]] as const) {
+    g.beginPath();
+    g.arc(W * x, m + ph * 0.66, W * 0.045 * s, 0, Math.PI * 2);
+    g.fill();
+    g.fillRect(W * x - W * 0.05 * s, m + ph * 0.7, W * 0.1 * s, ph * 0.18);
+  }
+  // 손글씨 캡션
+  g.fillStyle = '#5b4632';
+  g.font = `600 ${Math.round(H * 0.1)}px "Nanum Pen Script", "Apple SD Gothic Neo", cursive`;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(`${initials[0]} ♥ ${initials[1]} · 첫 항해`, W / 2, m + ph + (H - m - ph) / 2);
 }

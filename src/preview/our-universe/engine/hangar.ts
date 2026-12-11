@@ -89,6 +89,14 @@ export class RobotArm {
     Object.assign(this.target, { yaw: 0, sh: 0, el: 0, wr: 0, roll: 0 });
   }
 
+  /**
+   * 대기 자세: 상완은 뒤로 젖히고 전완은 아래로 접어 팔 전체를 받침대 위에 웅크린다 (최고점 ≈ 팔꿈치 1.8m).
+   * 휴지 자세(전완이 1.9m 높이에서 우주선 쪽으로 수평)는 시험·점검 장면에서 카메라 앞을 가렸다 (OQ-02).
+   */
+  park() {
+    Object.assign(this.target, { yaw: 0, sh: -0.35, el: 1.57, wr: 0.35, roll: 0 });
+  }
+
   setGrip(k: number) {
     this.target.grip = k;
   }
@@ -271,7 +279,8 @@ export class Hangar {
       }
     }
     root.traverse((o) => {
-      if (o.name.startsWith('platform__cradle_post_')) this.posts.push(o);
+      // 피벗만 (자식 메시까지 담으면 높이 스케일이 두 번 곱해져 기둥이 3cm 짧아지고 프레임이 떠 보였다)
+      if (/^platform__cradle_post_\d+$/.test(o.name)) this.posts.push(o);
       if (o.name.startsWith('holo_emitter_')) this.emitters.push(o);
       if (o.name.startsWith('warn_lamp_')) this.warnLamps.push(o);
       if (o.name === 'launchpad__tower_arm') this.towerArm = { node: o, rest: o.quaternion.clone(), open: ((o.userData.open ?? -80) * Math.PI) / 180 };

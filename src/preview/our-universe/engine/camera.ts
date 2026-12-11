@@ -205,6 +205,58 @@ export class CameraDirector {
     return out;
   }
 
+  /**
+   * 바닥 배치용 빈자리 찾기 — 케이스·받침대 같은 바닥 물체가 카트·용접기·모니터 기둥·로봇팔 받침·작업대 원판과
+   * 겹치지 않는 위치. rects: want 기준 상대 직사각형들(XZ, 반폭)로 함께 옮길 묶음(케이스 + 받침대).
+   * 원하는 위치에서 가까운 순(앞쪽 +Z 우선)으로 0.1m 격자를 탐색한다. (QA: 21단계 날개 케이스가 작업 카트를 관통)
+   */
+  freeSpot(want: THREE.Vector3, rects: { x: number; z: number; hx: number; hz: number }[], margin = 0.14): THREE.Vector3 {
+    this.buildStatic();
+    const circles: { x: number; z: number; r: number }[] = [];
+    for (const o of [...this.staticOcc, ...this.armOcc()]) {
+      if (o.kind === 'cyl') {
+        if (o.tag === 'platform') circles.push({ x: o.c.x, z: o.c.z, r: o.r + 0.05 });
+        continue;
+      }
+      if (Math.min(o.a.y, o.b.y) > 1.3) continue; // 바닥에 닿지 않는 것(모니터 화면 등)
+      if (o.tag === 'arm' && Math.max(o.a.y, o.b.y) > 0.9 && Math.min(o.a.y, o.b.y) > 0.05) continue; // 팔 위쪽 링크
+      for (let i = 0; i <= 4; i++) {
+        const q = o.a.clone().lerp(o.b, i / 4);
+        circles.push({ x: q.x, z: q.z, r: o.r });
+      }
+    }
+    const ok = (ox: number, oz: number) => {
+      for (const r of rects) {
+        const cx = ox + r.x;
+        const cz = oz + r.z;
+        const hx = r.hx + margin;
+        const hz = r.hz + margin;
+        // 격납고 벽(반경 8.1) 안쪽 · 통로(뒤쪽 문) 쪽 금지
+        for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) if (Math.hypot(cx + sx * hx, cz + sz * hz) > 7.4) return false;
+        for (const c of circles) {
+          const px = Math.max(cx - hx, Math.min(c.x, cx + hx));
+          const pz = Math.max(cz - hz, Math.min(c.z, cz + hz));
+          if (Math.hypot(px - c.x, pz - c.z) < c.r) return false;
+        }
+      }
+      return true;
+    };
+    let best: THREE.Vector3 | null = null;
+    let bestD = Infinity;
+    for (let dz = 0; dz <= 30; dz++)
+      for (let dx = -25; dx <= 25; dx++) {
+        const x = want.x + dx * 0.1;
+        const z = want.z + dz * 0.1;
+        const d = Math.hypot(dx * 0.1, dz * 0.1 * 0.8);
+        if (d >= bestD) continue;
+        if (ok(x, z)) {
+          bestD = d;
+          best = new THREE.Vector3(x, want.y, z);
+        }
+      }
+    return best ?? want.clone();
+  }
+
   occluders(): Occluder[] {
     if (!this.hangar.group.visible) return [];
     this.buildStatic();
@@ -245,8 +297,10 @@ export class CameraDirector {
     const az = (azDeg * Math.PI) / 180;
     const el = (elDeg * Math.PI) / 180;
     const pos = new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)).multiplyScalar(dist).add(target);
-    pos.y = Math.max(0.25, pos.y);
-    if (wallLimit !== null) {
+    pos.y = Math.max(wallLimit !== null ? 0.5 : 0.25, pos.y);
+    // 대상 자체가 격납고 밖(통로·발사대)이면 벽 제한을 쓰지 않는다 — 대상에서 출발하는 이분 탐색이 0 에 머물러
+    // 카메라가 대상(조종석 안)으로 빨려 들어갔다 (발사 시네마틱의 좌석·팔걸이 초근접 컷의 원인)
+    if (wallLimit !== null && Math.hypot(target.x, target.z) < wallLimit - 0.3 && target.y < 6.2) {
       // 격납고 안: 벽(반경)과 천장 조명·보(높이 6.4m) 안쪽으로 당긴다 — 높이 제한이 없어 12m 위에서 내려다보는 샷이 나왔다
       const CEIL = 6.4;
       const out = (p: THREE.Vector3) => Math.hypot(p.x, p.z) > wallLimit || p.y > CEIL;
@@ -290,7 +344,8 @@ export class CameraDirector {
     const occ = req.free ? [] : this.occluders();
     const evalAt = (daz: number, del: number, dm: number) => {
       const az = req.az + daz;
-      const el = THREE.MathUtils.clamp(req.el + del, -8, 62);
+      // 격납고 안에선 바닥 높이 로우앵글(OQ-01: 0.3m)로 빠지지 않게 아래 한계를 -2° 로
+      const el = THREE.MathUtils.clamp(req.el + del, wall !== null && !req.free ? Math.min(req.el, -2) : -8, 62);
       const d = dist * dm;
       const pos = this.place(req.target, d, az, el, wall);
       const o = this.occlusion(pos, pts, occ);

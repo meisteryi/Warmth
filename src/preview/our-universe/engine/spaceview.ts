@@ -246,6 +246,8 @@ export class SpaceView {
     this.group.name = `spaceview_${loc.id}`;
     w.hangar.group.visible = false;
     w.stage.scene.background = null;
+    // 격납고 안개(#0d0c0b, 14~34m)가 남아 있으면 달 지면 원경이 검게 덮인다 (E-04·E-08) — 장소별 안개는 build 에서 다시 정한다
+    w.stage.scene.fog = null;
     this.prevEnv = w.stage.scene.environment;
     this.envTex = createHangarEnv(w.stage.renderer, 'space');
     w.stage.scene.environment = this.envTex;
@@ -309,6 +311,18 @@ export class SpaceView {
     }
   }
 
+  /**
+   * 장소의 기본 자세: 지상 = 착륙장치 전개, 궤도·항해 = 접힘 (E-06).
+   * world.show() 가 fold 를 1 로 되돌린 뒤(청크 지연 로딩·이벤트 종료) 다시 불러 상태를 맞춘다.
+   */
+  applyRest() {
+    const ship = this.w.ship;
+    if (!ship || this.disposed) return;
+    ship.fold.gear = this.loc.kind === 'surface' ? 1 : 0;
+    ship.throttle = this.loc.kind === 'cruise' ? 0.12 : 0;
+    ship.spin.on = false;
+  }
+
   private async build(building: boolean) {
     const id = this.loc.id;
     const f = this.facts;
@@ -317,10 +331,8 @@ export class SpaceView {
     if (ship) {
       ship.group.position.set(0, 0, 0);
       ship.group.rotation.set(0, 0, 0);
-      ship.fold.gear = this.loc.kind === 'surface' ? 1 : 0;
-      ship.throttle = this.loc.kind === 'cruise' ? 0.12 : 0;
-      ship.spin.on = false;
     }
+    this.applyRest();
     const surface = this.loc.kind === 'surface';
     env.setAltitude(surface && id !== 'moon_surface' && id !== 'moon_base' ? 0.55 : 1);
     if (!surface && ship) {
@@ -333,7 +345,8 @@ export class SpaceView {
     const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
     switch (id) {
       case 'earth_orbit':
-        env.addBody('earth', V(0, -210, -60), 200);
+        // 지구가 '바닥'이 아니라 둥근 행성으로 읽히도록 아래·뒤로 물려 림(대기 띠)이 보이게 (E-11)
+        env.addBody('earth', V(0, -250, -230), 200);
         env.addBody('moon', V(-600, 140, -1500), 22);
         await this.satellite(V(14, 3, -22));
         break;
@@ -343,7 +356,8 @@ export class SpaceView {
         await this.satellite(V(-16, 4, -30));
         break;
       case 'moon_orbit':
-        env.addBody('moon', V(0, -150, -40), 140);
+        // 궤도 고도: 지표에서 충분히 떨어져 곡률·림이 보이게 (E-12)
+        env.addBody('moon', V(0, -200, -260), 180);
         env.addBody('earth', V(-500, 160, -1300), 46);
         break;
       case 'moon_surface':
@@ -353,6 +367,7 @@ export class SpaceView {
         env.setDust(0.25);
         env.addBody('earth', V(-420, 95, -1150), 52);
         this.ground('moon');
+        await this.scatter('moon');
         if (f.count >= EARNED.moonFlag || building) await this.moonFlag(V(-3.2, 0, 3.6));
         if (f.count >= EARNED.moonBase || building) await this.base('moonbase', 'MB_', { title: `${f.shipName} 달 기지`, sub: `${f.initials[0]} ♥ ${f.initials[1]} · 고요의 바다` }, building);
         break;
@@ -361,6 +376,11 @@ export class SpaceView {
         env.addBody('earth', V(300, 60, 900), 10);
         break;
       case 'mars_base':
+        // 붉은 하늘·지면 반사: 키광을 따뜻하게, 반구광 아래쪽을 지면색으로 (E-17)
+        env.sun.color.set('#ffd9b3');
+        env.fill.color.set('#ffc8a2');
+        env.fill.groundColor.set('#9a5634');
+        env.fill.intensity = 0.75;
         env.setSkyTint(SKY_TINT.mars);
         env.setAltitude(0.32);
         env.setStarK(0.6);
@@ -368,10 +388,15 @@ export class SpaceView {
         this.own(() => (this.w.stage.scene.fog = null));
         this.ground('mars');
         this.mountains('mars');
+        await this.scatter('mars');
         if (f.count >= EARNED.marsBase || building) await this.base('marsbase', 'MS_', { title: `${f.shipName} 화성 기지`, sub: `${f.initials[0]} ♥ ${f.initials[1]} · 붉은 언덕` }, building);
-        if (f.count >= EARNED.rover) await this.rover();
+        if (f.count >= EARNED.rover) await this.rover(!building);
         break;
       case 'belt':
+        // 바위 그림자 면이 순흑이 되지 않도록 반사광(차가운 하늘 + 따뜻한 반사) 보강 (E-07)
+        env.fill.color.set('#b9c6e6');
+        env.fill.groundColor.set('#5a4b3e');
+        env.fill.intensity = 0.9;
         env.addBody('jupiter', V(400, -60, -1600), 70);
         await this.asteroids();
         break;
@@ -401,7 +426,8 @@ export class SpaceView {
         break;
       case 'deep_space':
         env.setSunScale(0.08);
-        env.setStarK(1.35);
+        env.setStarK(1.6);
+        this.heliopause();
         break;
       case 'newworld':
         env.setSkyTint(SKY_TINT.newworld);
@@ -410,11 +436,17 @@ export class SpaceView {
         this.w.stage.scene.fog = new THREE.Fog('#c9b9a0', 50, 190);
         this.own(() => (this.w.stage.scene.fog = null));
         env.addBody('moon', V(300, 240, -900), 30);
+        // 지평선 위로 떠오른 고리 거대행성 — '마당'이 아니라 낯선 행성의 스케일 단서 (E-18)
+        {
+          const gi = env.addBody('saturn', V(-520, 70, -1250), 230);
+          if (gi) gi.group.rotation.z = -0.38;
+        }
         this.ground('newworld');
         this.mountains('newworld');
         if (f.count >= EARNED.newWorld || building) {
           await this.moonFlag(V(-3.0, 0, 3.4));
           await this.base('newworld', 'NW_', { title: f.planetName || '우리의 행성', sub: `${f.shipName} · ${f.initials[0]} ♥ ${f.initials[1]}` }, building);
+          this.matteDome();
         }
         break;
     }
@@ -445,6 +477,64 @@ export class SpaceView {
     const t = makeTerrain(kind, this.w.quality, this.w);
     this.group.add(t.mesh);
     this.own(t.dispose);
+  }
+
+  /**
+   * 지면 바위·자갈 (E-13): 소행성 바위 GLB 를 인스턴스로 흩뿌려 스케일 단서를 만든다.
+   * 기지·패드 구역(반지름 FLAT)에는 큰 바위를 두지 않고 작은 자갈만, 높이는 terrainHeight 에 맞춰 반쯤 묻는다.
+   */
+  private async scatter(kind: TerrainKind) {
+    const g = await this.glb('rocks');
+    if (this.disposed) return;
+    const variants = g.children.filter((o) => o.name.startsWith('ROCK_'));
+    if (!variants.length) return;
+    const tier = this.w.stage.tier;
+    const big = tier === 'high' ? 70 : tier === 'mid' ? 46 : 26;
+    const small = tier === 'high' ? 260 : tier === 'mid' ? 160 : 80;
+    const tint = new THREE.Color(kind === 'mars' ? '#a0603e' : '#8d8984');
+    const mtx = new THREE.Matrix4();
+    const qq = new THREE.Quaternion();
+    const e = new THREE.Euler();
+    const sv = new THREE.Vector3();
+    const pv = new THREE.Vector3();
+    const FLAT = kind === 'mars' ? 17 : 15;
+    let seed = 500;
+    const rnd = () => hash2(seed++, 11, 77);
+    variants.forEach((v, vi) => {
+      const meshes: THREE.Mesh[] = [];
+      v.traverse((o) => (o as THREE.Mesh).isMesh && meshes.push(o as THREE.Mesh));
+      const nb = Math.ceil(big / variants.length);
+      const ns = Math.ceil(small / variants.length);
+      const mats: THREE.Matrix4[] = [];
+      for (let i = 0; i < nb + ns; i++) {
+        const isBig = i < nb;
+        const a = rnd() * Math.PI * 2;
+        const r = isBig ? FLAT + 2 + Math.pow(rnd(), 0.8) * 95 : 5.5 + rnd() * 60;
+        const x = Math.cos(a) * r;
+        const z = Math.sin(a) * r;
+        // 화성 기지 모듈 구역(+x)·착륙 패드는 비운다
+        if (!isBig && (Math.hypot(x, z) < 5.2 || (kind === 'mars' && x > 0 && x < 16 && z > -9 && z < 9))) continue;
+        const sc = isBig ? 0.35 + Math.pow(rnd(), 2.2) * 1.6 : 0.06 + rnd() * 0.16;
+        e.set(rnd() * 6.28, rnd() * 6.28, rnd() * 6.28);
+        qq.setFromEuler(e);
+        sv.set(sc * (0.8 + rnd() * 0.5), sc * (0.55 + rnd() * 0.3), sc * (0.8 + rnd() * 0.5));
+        pv.set(x, terrainHeight(kind, x, z) + sv.y * 0.18, z);
+        mats.push(mtx.compose(pv, qq, sv).clone());
+      }
+      for (const m of meshes) {
+        const mat = (m.material as THREE.MeshStandardMaterial).clone();
+        mat.color.copy(tint);
+        const im = new THREE.InstancedMesh(m.geometry, mat, mats.length);
+        mats.forEach((mm, i) => im.setMatrixAt(i, mm));
+        im.instanceMatrix.needsUpdate = true;
+        im.castShadow = tier === 'high';
+        im.receiveShadow = tier === 'high';
+        im.name = `scatter_${vi}`;
+        im.computeBoundingSphere();
+        this.group.add(im);
+        this.own(() => (im.dispose(), mat.dispose()));
+      }
+    });
   }
 
   private mountains(kind: TerrainKind) {
@@ -511,8 +601,9 @@ export class SpaceView {
     for (const mod of this.modules) {
       const bb = new THREE.Box3().setFromObject(mod);
       const sz = bb.getSize(new THREE.Vector3());
-      if (sz.x < 0.5 && sz.z < 0.5) continue;
-      const b = blob(Math.max(sz.x, sz.z) * 0.62, 0.45);
+      // 작은 소품(등·표지판·계단)도 접지 음영을 받는다 (E-09) — 가는 기둥은 작게
+      if (sz.x < 0.12 && sz.z < 0.12) continue;
+      const b = blob(Math.max(0.35, Math.max(sz.x, sz.z) * 0.62), sz.y > 1 && Math.max(sz.x, sz.z) < 0.5 ? 0.35 : 0.45);
       const c = bb.getCenter(new THREE.Vector3());
       b.mesh.position.set(c.x, 0.015, c.z);
       mod.add(b.mesh);
@@ -526,13 +617,29 @@ export class SpaceView {
     } else this.setLights(1);
   }
 
+  /** 365 관측소 돔: 거울 금속(accent) 대신 무광 세라믹 틸 — 온기호의 크림/틸 재질 언어에 맞춤 (E-18) */
+  private matteDome() {
+    const obs = this.modules.find((m) => m.name === 'NW_observatory');
+    if (!obs) return;
+    const mat = new THREE.MeshStandardMaterial({ color: '#5f8f8a', roughness: 0.62, metalness: 0.05 });
+    obs.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh && m.userData.matName === 'accent') m.material = mat;
+    });
+    this.own(() => mat.dispose());
+  }
+
   setLights(k: number) {
     for (const m of this.glowMats) m.emissiveIntensity = (m.userData.ei0 ??= m.emissiveIntensity) * k;
     for (const L of this.lamps) L.intensity = 6 * k;
     if (this.flag) this.flag.visible = k > 0 || this.flag.visible;
   }
 
-  private async rover() {
+  /**
+   * 탐사 로버 (50편 획득 장비) — 착륙 패드 뒤 빈 구역(패드 r4.4 와 돔 x≥4.9 사이, x −1.5~2.5, z −8.4)을
+   * 천천히 오가며 멈춰 서서 마스트를 돌린다. 세로 화면의 기본 카메라(az 34)에서 우주선 오른쪽 뒤로 보이는 고정 슬롯 (E-16).
+   */
+  private async rover(drive = true) {
     const r = await this.glb('rover');
     if (this.disposed) return;
     const rv = r.getObjectByName('ROVER') ?? r;
@@ -547,23 +654,23 @@ export class SpaceView {
     rv.add(b.mesh);
     this.own(b.dispose);
     this.group.add(r);
-    // 기지 앞 원형 경로를 천천히 주행 (반지름 8m, 0.35 m/s) — 평탄 구역 안이라 바퀴가 지면에 닿는다
-    const R = 8.5;
-    const speed = 0.35;
+    const X0 = 0.5;
+    const A = 2.0;
+    const Z = -8.6;
     const q = new THREE.Quaternion();
     const ax = new THREE.Vector3(0, 0, 1);
-    let s = 1.2;
-    this.updaters.push((dt, t) => {
-      s += (dt * speed) / R;
-      const x = Math.cos(s) * R - 2;
-      const z = Math.sin(s) * R + 2;
-      rv.position.set(x, 0, z);
-      // 차체 +X(전방)를 원 경로 접선 방향으로
-      rv.rotation.y = -s - Math.PI / 2;
-      const roll = (s * R) / 0.26;
+    rv.rotation.y = -0.08;
+    const place = (t: number) => {
+      // 사인 왕복 + 양 끝에서 잠시 머묾 (pow 로 끝을 납작하게)
+      const s = Math.sin(t * 0.09);
+      const x = X0 + A * Math.sign(s) * Math.pow(Math.abs(s), 0.7);
+      rv.position.set(x, 0, Z + (x - X0) * 0.08);
+      const roll = (x - X0) / 0.26;
       wheels.forEach((wh, i) => wh.quaternion.copy(rest[i]).multiply(q.setFromAxisAngle(ax, -roll)));
       if (mast) (mast as THREE.Object3D).rotation.y = Math.sin(t * 0.3) * 0.8;
-    });
+    };
+    place(drive ? 0 : 7);
+    if (drive) this.updaters.push((_dt, t) => place(t));
   }
 
   private async asteroids() {
@@ -597,7 +704,12 @@ export class SpaceView {
         }
       }
       for (const m of meshes) {
-        const im = new THREE.InstancedMesh(m.geometry, m.material as THREE.Material, data.length);
+        // 우주 바위: 알베도 0.3~0.4 수준으로 (원래 0.25 미만이라 그늘 면이 순흑으로 보였다, E-07)
+        const rm = (m.material as THREE.MeshStandardMaterial).clone();
+        rm.color.multiplyScalar(1.7);
+        rm.roughness = 0.9;
+        this.own(() => rm.dispose());
+        const im = new THREE.InstancedMesh(m.geometry, rm, data.length);
         im.castShadow = false;
         im.frustumCulled = false;
         field.add(im);
@@ -626,6 +738,76 @@ export class SpaceView {
       upd(t);
     });
     this.w.stage.controls.maxDistance = Math.min(this.w.stage.controls.maxDistance, 13);
+  }
+
+  /** 헬리오포즈 껍질 (uFlash 로 통과 순간 밝아짐) */
+  helioMat: THREE.ShaderMaterial | null = null;
+
+  /**
+   * 태양계 너머: 태양풍이 멎는 경계를 거대한 반투명 곡면으로 (E-14).
+   * 우주선은 껍질 안쪽 면 가까이(약 25m) 있어 정면에 경계가 오로라처럼 휘어 보이고, 가장자리(접선)일수록 밝다.
+   */
+  private heliopause() {
+    const g = new THREE.SphereGeometry(260, 96, 48);
+    const m = new THREE.ShaderMaterial({
+      uniforms: { uT: { value: 0 }, uFlash: { value: 0 } },
+      vertexShader: `varying vec3 vN; varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position,1.0); vW = w.xyz; vN = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * viewMatrix * w; }`,
+      fragmentShader: `uniform float uT; uniform float uFlash; varying vec3 vN; varying vec3 vW;
+        float h(vec2 p){ return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5); }
+        float n2(vec2 p){ vec2 i = floor(p); vec2 f = fract(p); f = f*f*(3.0-2.0*f);
+          return mix(mix(h(i), h(i+vec2(1,0)), f.x), mix(h(i+vec2(0,1)), h(i+vec2(1,1)), f.x), f.y); }
+        void main(){
+          vec3 v = normalize(cameraPosition - vW);
+          float f = 1.0 - abs(dot(normalize(vN), v));
+          float rim = pow(f, 2.2);
+          vec2 q = vW.xy * 0.018 + vec2(uT * 0.02, -uT * 0.013);
+          float bands = n2(q) * 0.6 + n2(q * 2.7 + 3.1) * 0.4;
+          float curtain = smoothstep(0.35, 0.95, bands);
+          vec3 c = mix(vec3(0.28, 0.55, 1.0), vec3(0.85, 0.45, 1.0), curtain);
+          c = mix(c, vec3(1.0, 0.86, 0.62), rim * 0.35);
+          float a = rim * 0.7 + curtain * 0.45 + 0.08 + uFlash * 0.5;
+          gl_FragColor = vec4(c * (0.8 + uFlash * 2.0), a);
+        }`,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    const shell = new THREE.Mesh(g, m);
+    shell.position.set(0, 30, 232);
+    shell.frustumCulled = false;
+    shell.renderOrder = -5;
+    this.group.add(shell);
+    this.helioMat = m;
+    this.own(() => (g.dispose(), m.dispose()));
+    this.updaters.push((_dt, t) => (m.uniforms.uT.value = t));
+    // 태양풍 입자: 태양 쪽에서 흘러와 경계 앞에서 느려지며 사라짐
+    const n = this.w.stage.tier === 'low' ? 260 : 700;
+    const pos = new Float32Array(n * 3);
+    const seed = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      pos.set([(hash2(i, 1, 9) - 0.5) * 90, (hash2(i, 2, 9) - 0.5) * 50, (hash2(i, 3, 9) - 0.5) * 90], i * 3);
+      seed[i] = hash2(i, 4, 9);
+    }
+    const pg = new THREE.BufferGeometry();
+    pg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    pg.setAttribute('seed', new THREE.BufferAttribute(seed, 1));
+    const pm = new THREE.ShaderMaterial({
+      uniforms: { uT: { value: 0 } },
+      vertexShader: `attribute float seed; uniform float uT; varying float vA;
+        void main(){ vec3 p = position; float k = fract(seed + uT * 0.035); p.z += 45.0 - k * 90.0; p.x *= 1.0 + k * 0.3;
+          vA = sin(k * 3.14159) * (0.35 + seed * 0.65);
+          vec4 mv = modelViewMatrix * vec4(p, 1.0); gl_PointSize = (1.2 + seed * 2.2) * 30.0 / max(1.0, -mv.z); gl_Position = projectionMatrix * mv; }`,
+      fragmentShader: `varying float vA; void main(){ vec2 c = gl_PointCoord - 0.5; float r = dot(c,c); if (r > 0.25) discard; gl_FragColor = vec4(0.75, 0.85, 1.0, (0.25 - r) * 3.0 * vA); }`,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const pts = new THREE.Points(pg, pm);
+    pts.frustumCulled = false;
+    this.group.add(pts);
+    this.own(() => (pg.dispose(), pm.dispose()));
+    this.updaters.push((_dt, t) => (pm.uniforms.uT.value = t));
   }
 
   private ice() {
@@ -661,6 +843,8 @@ export class SpaceView {
     const k = this.loc.kind;
     if (k === 'surface') {
       if (this.loc.id === 'moon_surface') return { target: new THREE.Vector3(0, h * 0.45, 0), dist: h * 2.6, az: 24, el: 10, minD: 3, maxD: 26, maxPolar: Math.PI * 0.47 };
+      // 365: 낮은 앵글로 하늘(고리 행성)이 화면 위쪽을 채우게
+      if (this.loc.id === 'newworld') return { target: new THREE.Vector3(2.2, h * 0.95, -0.6), dist: 17, az: 30, el: 4, minD: 3, maxD: 32, maxPolar: Math.PI * 0.49 };
       return { target: new THREE.Vector3(2.5, h * 0.35, -1.2), dist: 16, az: 34, el: 15, minD: 3, maxD: 32, maxPolar: Math.PI * 0.47 };
     }
     return { target: new THREE.Vector3(0, h * 0.5, 0), dist: h * 2.5, az: 22, el: 10, minD: 2.6, maxD: this.loc.id === 'belt' ? 13 : 24, maxPolar: Math.PI * 0.9 };

@@ -167,9 +167,12 @@ export class World {
       ship.fold = { wings: 1, gear: 1, mast: 1, solar: 1 };
       ship.throttle = 0;
       ship.spin.on = false;
+      // 발사 이후 지속 환경: 장소별 기본 자세(비행 = 착륙장치 접힘)로 되돌린다
+      this.space?.applyRest();
       ship.engraveK = 1;
       ship.initialsK = 1;
       ship.screenBoot = n >= 18 ? 1 : 0;
+      ship.bootLevels = [1, 1, 1, 1];
       ship.redrawDecals();
       this.mats.setLightsOn(n >= 26 ? 1 : 0);
       this.mats.uniforms.uFlow.value = n >= 7 ? 0.35 : 0;
@@ -275,7 +278,13 @@ export class World {
   overview(dur = 1.2) {
     const h = this.ship?.meta.height ?? 5;
     const portrait = this.stage.camera.aspect < 0.8;
-    this.frameOn(new THREE.Vector3(0, h * 0.5, 0), portrait ? h * 1.7 : h * 1.45, 16, 10, dur, null);
+    // 피사체 = 보이는 우주선 전체 → 벽 때문에 물러설 수 없으면 해결기가 화각을 넓혀 맞춘다 (키 큰 A 의 머리가 HUD 밑으로 잘렸다)
+    let subj: THREE.Box3 | null = null;
+    if (this.ship) {
+      const b = new THREE.Box3().setFromObject(this.ship.group);
+      if (!b.isEmpty() && b.max.y - b.min.y > 0.5) subj = b;
+    }
+    this.frameOn(new THREE.Vector3(0, h * 0.5, 0), portrait ? h * 1.7 : h * 1.45, 16, 10, dur, null, subj);
   }
 
   /** 인계 취소: 팔을 놓고 부품을 숨김 상태로 되돌림 */
@@ -330,6 +339,7 @@ export class World {
       await this.space.ready;
       if (this.disposed) return;
     }
+    this.space?.applyRest();
     const v = this.space?.defaultView();
     if (!v) return;
     const c = this.stage.controls;

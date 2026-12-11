@@ -196,43 +196,187 @@ def seat(pb, x, y, z, color_mat='seat', yaw=0.0, side=1):
     pb.add(box((0.06, 0.02, 0.05), base + Vector((0, -0.085, 0.3)), bevel=0.008), 'chrome', pv)
 
 
-def dashboard(pb, r, z, t0, t1, screens=3, depth=0.22, height=0.26):
+def dashboard(pb, r, z, t0, t1, screens=3, depth=0.22, height=0.26, rmax=None):
     """
-    곡면 계기판 — 정면 섹터(t0..t1)를 따라 굽은 콘솔 + 화면(screen) + 토글·다이얼 + 조종간 2개.
-    화면마다 데칼 앵커(decal_screen_i) → 런타임 캔버스로 부팅·진단 화면을 그린다.
+    조종 계기판 (Phase 3 재설계) — 좌석 앞 곡면 콘솔.
+      · 아래: 무릎 높이의 곡면 하부 콘솔(앞면 수직) — 시스템별 부팅 스위치 모듈 + 아날로그 게이지 2개
+      · 위: 조종사 쪽으로 기울어진 계기 패널(약 29°) — 평면 화면 N개(데칼 screen_i, 런타임 캔버스)
+      · 맨 위: 눈부심 가림 후드 + 고무 립, 가운데 별 참(charm)
+      · 선반: 토글 스위치 열 + 양 끝 컵홀더와 머그 2개 + 폴라로이드 메모(데칼 note) — 두 사람의 흔적
+      · 바닥 쪽 배선 묶음, 양 끝 측판(통풍구)
+    rmax(z): 이 높이에서 넘으면 안 되는 반경(유리 돔 안쪽) — 없으면 r.
+    pivot: lamp_i(부팅 표시등, 런타임이 점등) · gauge_k(바늘, kind 'gauge') · belt 없음
     """
-    rf = lambda zz: r
-    body = shell_patch(lambda zz: r - (zz - z) * 0.45, z, z + height, t0, t1, depth, bevel=0.012)
-    pb.add(body, 'gunmetal')
-    top = shell_patch(lambda zz: r - height * 0.45 + 0.01, z + height - 0.005, z + height + 0.02, t0 - 0.02, t1 + 0.02, depth + 0.04, bevel=0.008)
-    pb.add(top, 'hull_dark')
+    rmax = rmax or (lambda zz: r + 1.0)
+    H_LOW = 0.26           # 하부 콘솔 높이
+    PANEL_H = 0.17         # 기울어진 패널 높이
+    SLOPE = 0.55           # 패널이 높이당 뒤로 물러나는 비율 (≈29°)
+    ri = r - depth         # 하부 콘솔 앞면(조종사 쪽) 반경
+    z0 = z + H_LOW
+    z1 = z0 + PANEL_H
     span = t1 - t0
+    tm = (t0 + t1) / 2
+    rp = lambda zz: ri + 0.03 + (zz - z0) * SLOPE          # 패널 뒷면(바깥) 반경
+    # ── 하부 콘솔 (곡면 블록) + 윗면 트림
+    pb.add(shell_patch(lambda zz: r, z, z0, t0, t1, depth, bevel=0.012), 'gunmetal')
+    pb.add(shell_patch(lambda zz: ri + 0.012, z0 - 0.012, z0 + 0.006, t0, t1, 0.018, bevel=0.004), 'accent')
+    # ── 기울어진 계기 패널 + 뒤쪽 하우징 (돔 안쪽으로 제한)
+    pb.add(shell_patch(rp, z0, z1, t0 + 0.02, t1 - 0.02, 0.028, bevel=0.006), 'hull_dark')
+    rh = lambda zz: min(r, rmax(zz) - 0.015)
+    back_t = max(0.02, rh(z1) - rp(z1) + 0.03)
+    pb.add(shell_patch(rh, z0, z1, t0 + 0.02, t1 - 0.02, back_t, bevel=0.006), 'gunmetal')
+    # 후드 (눈부심 가림) — 패널 위로 6cm 돌출 + 고무 립
+    hood_in = rp(z1) - 0.085
+    pb.add(shell_patch(lambda zz: rh(z1), z1 - 0.004, z1 + 0.026, t0 + 0.01, t1 - 0.01, rh(z1) - hood_in, bevel=0.008), 'hull_dark')
+    pb.add(shell_patch(lambda zz: hood_in + 0.012, z1 - 0.01, z1 + 0.024, t0 + 0.03, t1 - 0.03, 0.014, bevel=0.005), 'rubber')
+    # 패널 법선(안쪽·위) — 화면을 패널에 평평하게 붙인다 (곡면에 평면 데칼을 붙이면 가장자리가 묻힘)
+    L = math.hypot(SLOPE, 1.0)
+    nr, nz = -1.0 / L, SLOPE / L
+    alpha = math.atan2(nz, -nr)
+    usable = span - 0.08
+    sw = usable / screens
+    zc = (z0 + z1) / 2 + 0.006
     for i in range(screens):
-        tc = t0 + span * (i + 0.5) / screens
-        w = span / screens * 0.78
-        sr = r - depth - 0.004
-        # 화면 베젤 + 화면 (안쪽을 향하는 곡면)
-        bez = shell_patch(lambda zz: sr + (zz - z) * 0.2, z + 0.05, z + height - 0.03, tc - w / 2, tc + w / 2, 0.012, bevel=0.003)
+        tc = t0 + 0.04 + sw * (i + 0.5)
+        rs = rp(zc) - 0.028 - 0.018
+        w = max(0.08, (rs) * sw * 0.86)
+        h = PANEL_H * L * 0.74
+        rot = Matrix.Rotation(tc + math.pi / 2, 3, 'Z') @ Matrix.Rotation(alpha, 3, 'X')
+        nrm = rot @ Vector((0, 1, 0))
+        c = polar(rs, tc, zc)
+        bez = box((w + 0.026, 0.016, h + 0.026), (0, 0, 0), bevel=0.006)
+        bmesh.ops.rotate(bez, cent=(0, 0, 0), matrix=rot, verts=bez.verts)
+        bmesh.ops.translate(bez, vec=c, verts=bez.verts)
         pb.add(bez, 'steel_dark')
-        scr = shell_patch(lambda zz: sr - 0.006 + (zz - z) * 0.2, z + 0.065, z + height - 0.045, tc - w / 2 + 0.03, tc + w / 2 - 0.03, 0.004, bevel=0)
+        scr = box((w, 0.004, h), (0, 0.009, 0))
+        bmesh.ops.rotate(scr, cent=(0, 0, 0), matrix=rot, verts=scr.verts)
+        bmesh.ops.translate(scr, vec=c, verts=scr.verts)
         pb.add(scr, 'screen')
-        mid_z = z + height * 0.5
-        kit.empty(f'{pb.key}__decal_screen_{i}', polar(sr - 0.012 + (mid_z - z) * 0.2, tc, mid_z), parent=pb.root, coll=pb.coll,
-                  props={'decal': f'screen_{i}', 'w': (sr) * (w - 0.06), 'h': height - 0.11, 'normal': list(-Vector((math.cos(tc), math.sin(tc), 0)))}, size=0.04)
-    # 토글 스위치 열 / 상태 표시등
-    nt = 10 if kit.Q.detail else 6
+        kit.empty(f'{pb.key}__decal_screen_{i}', c + nrm * 0.0125, parent=pb.root, coll=pb.coll,
+                  props={'decal': f'screen_{i}', 'w': w * 0.97, 'h': h * 0.95, 'normal': list(nrm)}, size=0.04)
+        # 화면 아래 작은 기능 버튼 4개
+        for b in range(4):
+            bp = c + rot @ Vector(((b - 1.5) * w * 0.2, 0.012, -h / 2 - 0.012))
+            pb.add(place(box((w * 0.12, 0.008, 0.008), (0, 0, 0), bevel=0.002), bp), 'chrome' if b % 2 else 'steel_dark')
+    # ── 하부 콘솔 앞면: 시스템별 부팅 모듈 (가드 + 로커 + 표시등) · 게이지 2개
+    systems = 3
+    zf = z + H_LOW * 0.55
+    for i in range(systems):
+        tc = t0 + span * (i + 0.5) / systems
+        nrm = -Vector((math.cos(tc), math.sin(tc), 0))
+        rot = Matrix.Rotation(tc + math.pi / 2, 3, 'Z')
+        c = polar(ri - 0.004, tc, zf)
+        plate = box((0.11, 0.012, 0.12), (0, 0, 0), bevel=0.006)
+        bmesh.ops.rotate(plate, cent=(0, 0, 0), matrix=rot, verts=plate.verts)
+        bmesh.ops.translate(plate, vec=c, verts=plate.verts)
+        pb.add(plate, 'steel_dark')
+        for sx in (-1, 1):  # 가드 레일
+            g = box((0.01, 0.03, 0.09), (sx * 0.045, 0.02, -0.005), bevel=0.003)
+            bmesh.ops.rotate(g, cent=(0, 0, 0), matrix=rot, verts=g.verts)
+            bmesh.ops.translate(g, vec=c, verts=g.verts)
+            pb.add(g, 'chrome')
+        rk = box((0.05, 0.022, 0.05), (0, 0.016, -0.012), bevel=0.008)
+        bmesh.ops.rotate(rk, cent=(0, 0, 0), matrix=rot, verts=rk.verts)
+        bmesh.ops.translate(rk, vec=c, verts=rk.verts)
+        pb.add(rk, 'rubber')
+        lp = c + rot @ Vector((0, 0.014, 0.038))
+        pv = pb.pivot(f'lamp_{i}', lp, axis=(0, 0, 1), props={'kind': 'lamp', 'idx': i})
+        pb.add(place(cylinder(0.011, 0.012, 12, (0, 0, 0)), lp, direction=nrm), 'nav_green', pv)
+        pb.add(place(torus(0.013, 0.003, 12, 6), lp + nrm * 0.004, direction=nrm), 'chrome')
+    for k in range(2):
+        tc = t0 + span * (k + 1) / systems
+        nrm = -Vector((math.cos(tc), math.sin(tc), 0))
+        c = polar(ri - 0.006, tc, zf + 0.005)
+        pb.add(place(cylinder(0.042, 0.014, 24, (0, 0, 0), bevel=0.004), c, direction=nrm), 'gunmetal')
+        pb.add(place(torus(0.042, 0.005, 24, 8), c + nrm * 0.007, direction=nrm), 'chrome')
+        pb.add(place(cylinder(0.036, 0.003, 24, (0, 0, 0)), c + nrm * 0.008, direction=nrm), 'ivory')
+        # 눈금 (짧은 막대 9개)
+        side = Vector((math.sin(tc), -math.cos(tc), 0)).normalized()
+        upv = Vector((0, 0, 1))
+        for m in range(9):
+            a = math.radians(-120 + m * 30)
+            d = side * math.sin(a) + upv * math.cos(a)
+            pb.add(place(box((0.003, 0.002, 0.009), (0, 0, 0)), c + nrm * 0.0105 + d * 0.029, direction=nrm, rot_z=0), 'gunmetal')
+        gv = pb.pivot(f'gauge_{k}', c + nrm * 0.012, axis=tuple(nrm), props={'kind': 'gauge'})
+        nd = box((0.004, 0.003, 0.03), (0, 0, 0.012))
+        bmesh.ops.rotate(nd, cent=(0, 0, 0), matrix=Matrix.Rotation(tc + math.pi / 2, 3, 'Z'), verts=nd.verts)
+        bmesh.ops.translate(nd, vec=c + nrm * 0.012, verts=nd.verts)
+        pb.add(nd, 'nav_red', gv)
+        pb.add(place(cylinder(0.006, 0.004, 10, (0, 0, 0)), c + nrm * 0.013, direction=nrm), 'chrome')
+    # ── 선반: 토글 스위치 열 (보호 바 + 레버)
+    nt = 12 if kit.Q.detail else 7
     for k in range(nt):
-        tc = t0 + span * (k + 0.5) / nt
-        p = polar(r - depth * 0.6, tc, z + height + 0.025)
-        pb.add(cylinder(0.008, 0.012, 8, p), 'chrome')
-        pb.add(cylinder(0.006, 0.006, 8, p + Vector((0, 0, 0.012))), 'nav_green' if k % 3 else 'glow_light')
-    # 조종간 2개 (좌석 앞)
-    for sx in (-0.32, 0.32):
-        p = Vector((sx, -(r - depth - 0.12), z + 0.02))
-        pb.add(cylinder(0.035, 0.03, kit.Q.seg_s, p, bevel=0.006), 'gunmetal')
-        stick = tube_path([p, p + Vector((0, 0.0, 0.14)), p + Vector((0, 0.03, 0.2))], 0.012, segs=8, smooth_corners=0.03)
+        tc = t0 + 0.12 + (span - 0.24) * (k + 0.5) / nt
+        p = polar(ri + 0.014, tc, z0 + 0.008)
+        pb.add(cylinder(0.008, 0.008, 8, p), 'steel_dark')
+        lever = tube_path([p, p + Vector((0, 0, 0.018)) - Vector((math.cos(tc), math.sin(tc), 0)) * 0.006], 0.0028, segs=6)
+        pb.add(lever, 'chrome')
+    # ── 양 끝 측판 (통풍구) + 컵홀더와 머그 2개 (두 사람의 흔적)
+    for j, te in enumerate((t0, t1)):
+        nrm_t = Vector((-math.sin(te), math.cos(te), 0)) * (1 if j == 0 else -1)
+        cp = polar((r + ri) / 2, te, (z + z1) / 2 - 0.02)
+        cheek = box((0.012, depth + 0.02, z1 - z + 0.0), (0, 0, 0), bevel=0.006)
+        bmesh.ops.rotate(cheek, cent=(0, 0, 0), matrix=Matrix.Rotation(te, 3, 'Z'), verts=cheek.verts)
+        bmesh.ops.translate(cheek, vec=cp + nrm_t * -0.004, verts=cheek.verts)
+        pb.add(cheek, 'hull_dark')
+        for v in range(4):
+            sl = box((0.004, depth * 0.55, 0.008), (0, 0, 0))
+            bmesh.ops.rotate(sl, cent=(0, 0, 0), matrix=Matrix.Rotation(te, 3, 'Z'), verts=sl.verts)
+            bmesh.ops.translate(sl, vec=cp + nrm_t * 0.003 + Vector((0, 0, -0.08 + v * 0.03)), verts=sl.verts)
+            pb.add(sl, 'rubber')
+        # 컵홀더 + 머그
+        tcup = te + (0.13 if j == 0 else -0.13)
+        mp = polar(ri + 0.04, tcup, z0 + 0.006)
+        cup = lathe([(0.0, 0.0), (0.033, 0.0), (0.035, 0.012)], 16)
+        bmesh.ops.translate(cup, vec=mp, verts=cup.verts)
+        pb.add(cup, 'steel_dark')
+        mug = lathe([(0.0, 0.004), (0.022, 0.004), (0.024, 0.07), (0.02, 0.07), (0.019, 0.012), (0.0, 0.012)], 18)
+        bmesh.ops.translate(mug, vec=mp, verts=mug.verts)
+        pb.add(mug, 'ivory' if j == 0 else 'accent')
+        hd = torus(0.015, 0.004, 12, 6)
+        bmesh.ops.rotate(hd, cent=(0, 0, 0), matrix=Matrix.Rotation(math.pi / 2, 3, 'X'), verts=hd.verts)
+        bmesh.ops.rotate(hd, cent=(0, 0, 0), matrix=Matrix.Rotation(tcup, 3, 'Z'), verts=hd.verts)
+        bmesh.ops.translate(hd, vec=mp + Vector((0, 0, 0.04)) + Vector((math.cos(tcup + 1.57), math.sin(tcup + 1.57), 0)) * 0.026, verts=hd.verts)
+        pb.add(hd, 'ivory' if j == 0 else 'accent')
+        pb.add(place(cylinder(0.019, 0.003, 18, (0, 0, 0)), mp + Vector((0, 0, 0.06))), 'gunmetal')
+    # ── 폴라로이드 메모 (후드 아래 가운데, 조종사 쪽) — 런타임이 이니셜·날짜를 그린다
+    nrm_m = -Vector((math.cos(tm + 0.33), math.sin(tm + 0.33), 0))
+    nrm_m = (nrm_m * 0.88 + Vector((0, 0, 0.47))).normalized()
+    mpos = polar(rp(z1 - 0.03) - 0.031, tm + 0.33, z1 - 0.045)
+    pb.add(place(box((0.062, 0.074, 0.002), (0, 0, 0)), mpos, direction=nrm_m), 'ivory')
+    kit.empty(f'{pb.key}__decal_note', mpos + nrm_m * 0.0025, parent=pb.root, coll=pb.coll,
+              props={'decal': 'note', 'w': 0.056, 'h': 0.068, 'normal': list(nrm_m)}, size=0.03)
+    # ── 후드 가운데 별 참 (짧은 체인)
+    hp = polar(hood_in + 0.01, tm, z1 - 0.012)
+    for q in range(3):
+        lk = torus(0.006, 0.0015, 8, 4)
+        if q % 2:
+            bmesh.ops.rotate(lk, cent=(0, 0, 0), matrix=Matrix.Rotation(math.pi / 2, 3, 'Z'), verts=lk.verts)
+        bmesh.ops.rotate(lk, cent=(0, 0, 0), matrix=Matrix.Rotation(math.pi / 2, 3, 'X'), verts=lk.verts)
+        bmesh.ops.translate(lk, vec=hp - Vector((0, 0, 0.01 * q)), verts=lk.verts)
+        pb.add(lk, 'gold')
+    star = []
+    for q in range(10):
+        a = math.pi / 2 + q * math.pi / 5
+        rr = 0.016 if q % 2 == 0 else 0.007
+        star.append((math.cos(a) * rr, math.sin(a) * rr))
+    st = extrude_profile(star, 0.004, bevel=0.001)
+    bmesh.ops.rotate(st, cent=(0, 0, 0), matrix=Matrix.Rotation(tm + math.pi / 2, 3, 'Z'), verts=st.verts)
+    bmesh.ops.translate(st, vec=hp - Vector((0, 0, 0.042)), verts=st.verts)
+    pb.add(st, 'gold')
+    # ── 배선 묶음 (하부 콘솔 아래 안쪽 가장자리)
+    for k, off in enumerate((0.0, 0.012, 0.024)):
+        pts = [polar(ri + 0.02 + off * 0.3, t0 + 0.05 + s * (span - 0.1) / 8, z + 0.018 + off * 0.4 + 0.01 * math.sin(s * 1.7 + k)) for s in range(9)]
+        pb.add(tube_path(pts, 0.006, segs=6, smooth_corners=0.03), 'rubber' if k != 1 else 'copper')
+    # ── 조종간 2개 (좌석 앞) — 그립 + 트리거
+    for sx in (-0.3, 0.3):
+        p = Vector((sx, -(ri - 0.1), z + 0.01))
+        pb.add(cylinder(0.04, 0.03, kit.Q.seg_s, p, bevel=0.008), 'gunmetal')
+        pb.add(place(torus(0.035, 0.008, kit.Q.seg_s, 8), p + Vector((0, 0, 0.032))), 'rubber')
+        stick = tube_path([p, p + Vector((0, 0.0, 0.14)), p + Vector((0, 0.03, 0.2))], 0.011, segs=8, smooth_corners=0.03)
         pb.add(stick, 'chrome')
-        pb.add(box((0.04, 0.04, 0.06), p + Vector((0, 0.035, 0.22)), bevel=0.015), 'rubber')
+        pb.add(box((0.038, 0.042, 0.075), p + Vector((0, 0.036, 0.232)), bevel=0.016), 'rubber')
+        pb.add(box((0.012, 0.01, 0.018), p + Vector((0, 0.008, 0.25)), bevel=0.003), 'nav_red')
 
 
 def cockpit_floor(pb, r, z, thk=0.04):
@@ -313,3 +457,97 @@ def light_strip(pb, rfun, z, t0, t1, w=0.012):
 def decal_anchor(pb, name, p, nrm, w, h, kind):
     kit.empty(f'{pb.key}__decal_{name}', p, parent=pb.root, coll=pb.coll,
               props={'decal': kind, 'w': w, 'h': h, 'normal': list(Vector(nrm).normalized())}, size=0.04)
+
+
+def wing_detail(pb, wing, pv, normal, sx, line_mat='hull_dark', rivet_mat='chrome', span_fracs=(0.28, 0.52, 0.76), chord_fracs=(0.7,), pitch=0.055):
+    """
+    날개 표면 디테일 (QA OQ-13: 무디테일 평판) — 실제 날개 표면에 레이캐스트로 붙인다.
+      · 시위 방향 패널 라인(돋움선) span_fracs 위치, 양면
+      · 스팬 방향 플랩 라인 chord_fracs 위치, 양면
+      · 라인을 따라 리벳 열
+    wing: 최종 위치의 날개 bmesh, normal: 두께 방향 단위 벡터, sx: 좌(+1)/우(-1)
+    """
+    from mathutils.bvhtree import BVHTree
+    N = Vector(normal).normalized()
+    S = Vector((1, 0, 0))
+    C = N.cross(S).normalized()
+    # FromBMesh 는 이 빌드(5.3)에서 병합 직후 bmesh 에 대해 간헐적으로 크래시 → 다각형 목록으로 만든다
+    wing.verts.index_update()
+    bvh = BVHTree.FromPolygons([v.co.copy() for v in wing.verts], [[v.index for v in f.verts] for f in wing.faces if len(f.verts) >= 3], epsilon=0.0)
+    us = [v.co.dot(S) for v in wing.verts]
+    vs = [v.co.dot(C) for v in wing.verts]
+    ns = [v.co.dot(N) for v in wing.verts]
+    u0, u1 = min(us), max(us)
+    v0, v1 = min(vs), max(vs)
+    nc = (min(ns) + max(ns)) / 2
+    far = (max(ns) - min(ns)) + 0.2
+
+    def hit(u, v, side):
+        o = S * u + C * v + N * (nc + side * far)
+        r = bvh.ray_cast(o, -N * side, far * 2)
+        if r[0] is None:
+            return None
+        n = r[1] if r[1].dot(N * side) > 0 else -r[1]
+        return r[0], n
+
+    lines = kit._tmp()
+    rivs = kit._tmp()
+
+    def emit(samples, side):
+        run = []
+        for h in samples:
+            if h is not None and (not run or (h[0] - run[-1][0]).length > 0.006):
+                run.append(h)
+        if len(run) < 3:
+            return
+        pts = [p + n * 0.0026 for (p, n) in run]
+        bm_merge(lines, tube_path(pts, 0.0026, segs=5))
+        acc = 0.0
+        for i in range(1, len(run)):
+            acc += (run[i][0] - run[i - 1][0]).length
+            if acc >= pitch:
+                acc = 0.0
+                p, n = run[i]
+                rv = rivet(0.0042)
+                place(rv, p + n * 0.0008, n)
+                bm_merge(rivs, rv)
+
+    span = u1 - u0
+    for f in span_fracs:
+        u = u0 + span * f if sx > 0 else u1 - span * f
+        for side in (1, -1):
+            hs = [hit(u, v0 + (v1 - v0) * k / 60, side) for k in range(61)]
+            idx = [i for i, h in enumerate(hs) if h is not None]
+            if not idx:
+                continue
+            a, b = idx[0], idx[-1]
+            trim = max(1, (b - a) // 18)
+            emit(hs[a + trim:b - trim + 1], side)
+    for f in chord_fracs:
+        for side in (1, -1):
+            hs = []
+            for k in range(41):
+                u = u0 + span * (0.06 + 0.82 * k / 40) if sx > 0 else u1 - span * (0.06 + 0.82 * k / 40)
+                col = [hit(u, v0 + (v1 - v0) * j / 50, side) for j in range(51)]
+                idx = [i for i, h in enumerate(col) if h is not None]
+                if not idx:
+                    hs.append(None)
+                    continue
+                # 표본 칸에 맞춰 고르면(테이퍼 날개) 칸이 바뀔 때마다 1~2cm 계단 → 지그재그 선. 정확한 시위 위치로 다시 쏜다
+                # 표본 칸에 맞춰 고르면(테이퍼 날개) 칸이 바뀔 때마다 1~2cm 계단 → 지그재그 선.
+                # 앞·뒤 가장자리를 이분 탐색으로 정확히 찾고 그 사이 비율 위치에 다시 쏜다
+                def edge(i_in, i_out):
+                    a_, b_ = v0 + (v1 - v0) * i_in / 50, v0 + (v1 - v0) * i_out / 50
+                    for _ in range(10):
+                        m_ = (a_ + b_) / 2
+                        if hit(u, m_, side) is not None:
+                            a_ = m_
+                        else:
+                            b_ = m_
+                    return a_
+                va = edge(idx[0], idx[0] - 1) if idx[0] > 0 else v0
+                vb = edge(idx[-1], idx[-1] + 1) if idx[-1] < 50 else v1
+                hs.append(hit(u, va + (vb - va) * f, side))
+            emit(hs, side)
+    pb.add(lines, line_mat, pv)
+    pb.add(rivs, rivet_mat, pv)

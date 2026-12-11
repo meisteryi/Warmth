@@ -9,6 +9,7 @@
   "skin_left|lights": 1,
   "skin_right|wing_right": 12,
   "skin_right|lights": 2,
+  "cockpit_floor|dashboard": 8,
   "nose|antenna": 10
  },
  "path": {

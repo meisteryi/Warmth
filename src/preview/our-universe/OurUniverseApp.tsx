@@ -20,7 +20,8 @@ import {
 import { DESIGNS, STAGES, stageDef, TOTAL_STAGES, type DesignId, type PartKey } from '@/features/our-universe/stages';
 import { assemblySpec, CONTROLS } from '@/features/our-universe/assemblySpec';
 import { ACCENT_COLORS, EMBLEMS, FINISHES, FLAME_COLORS, HULL_COLORS, SEAT_COLORS, sanitizeCustom } from '@/features/our-universe/customization';
-import { DESTINATIONS, journeyEvent, routePosition, visited } from '@/features/our-universe/journey';
+import { journeyEvent, routePosition } from '@/features/our-universe/journey';
+import { Passport, RouteMap } from './passport';
 import { installPreviewNetworkGuard, getBlockedCallCount, subscribeBlockedCalls } from '@/preview/daily-discovery/networkGuard';
 import { detectTier, webglAvailable, type PerfStats, type QualityTier } from './engine/core';
 import { World, type ViewMode } from './engine/world';
@@ -33,6 +34,21 @@ import {
   actViewed, actWriteSeal, freshData, HARIN, JIWOO, load, NAMES, partnerOf, save, type PreviewData,
 } from './previewStore';
 import { Btn, Chip, Label, Panel, Sheet, Swatches, T, Toggle } from './ui';
+
+/** 받침에 따라 '이/가' */
+function withIGa(name: string) {
+  const c = name.charCodeAt(name.length - 1) - 0xac00;
+  if (c < 0 || c > 11171) return `${name}이(가)`;
+  return c % 28 === 0 ? `${name}가` : `${name}이`;
+}
+
+/** 받침에 따라 '으로/로' (ㄹ 받침은 '로') */
+function withRo(name: string) {
+  const c = name.charCodeAt(name.length - 1) - 0xac00;
+  if (c < 0 || c > 11171) return `${name}(으)로`;
+  const j = c % 28;
+  return j === 0 || j === 8 ? `${name}로` : `${name}으로`;
+}
 
 type Flow =
   | { kind: 'craft'; n: number }
@@ -82,6 +98,7 @@ export default function OurUniverseApp() {
   const [stats, setStats] = useState<PerfStats | null>(null);
   const [blocked, setBlocked] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
+  const [shipLoading, setShipLoading] = useState(false);
   const [lost, setLost] = useState(false);
   const [tierKey, setTierKey] = useState(0);
   const [practice, setPractice] = useState<number | null>(null);
@@ -221,7 +238,15 @@ export default function OurUniverseApp() {
   useEffect(() => {
     const w = worldRef.current;
     if (!w || !loaded || w.design === st.design) return;
-    void w.loadShip(st.design, st.custom, assembledUpTo(dataRef.current.state)).then(() => w.overview(0.8));
+    setShipLoading(true);
+    const tryLoad = (left: number): Promise<void> =>
+      w.loadShip(st.design, st.custom, assembledUpTo(dataRef.current.state)).catch((e) => {
+        if (left <= 0) throw e;
+        return new Promise<void>((r) => setTimeout(r, 1500)).then(() => tryLoad(left - 1));
+      });
+    void tryLoad(1)
+      .then(() => w.overview(0.8), () => say('우주선 모델을 받지 못했어요. 연결을 확인한 뒤 디자인을 다시 골라 주세요'))
+      .finally(() => setShipLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [st.design, loaded]);
 
@@ -368,7 +393,9 @@ export default function OurUniverseApp() {
       }
     } catch (e) {
       console.error(e);
-      say('연출 중 문제가 생겨 정지했어요. 진행 상태는 그대로예요.');
+      // 대부분 느린 네트워크에서 부품 모델을 받지 못한 경우 — 원인에 맞게, 겁주지 않는 말로
+      const net = /fetch|network|load|404|Failed/i.test(String((e as Error)?.message ?? e));
+      say(net ? '부품 모델을 받는 중 연결이 끊겼어요. 진행은 그대로예요 — 잠시 후 다시 볼 수 있어요' : '이번 연출은 건너뛸게요. 진행은 그대로예요');
     } finally {
       busy.current = false;
       setFlow(null);
@@ -378,7 +405,10 @@ export default function OurUniverseApp() {
       const w2 = worldRef.current;
       if (w2) {
         w2.clearHandoff();
-        w2.show(assembledUpTo(dataRef.current.state));
+        const upTo = assembledUpTo(dataRef.current.state);
+        w2.show(upTo);
+        // 연출 중 모델 받기가 실패했으면 완성 상태가 비어 보이지 않도록 다시 받아 채운다
+        void w2.ensureChunksFor(Math.max(1, upTo)).then(() => w2.show(assembledUpTo(dataRef.current.state)), () => undefined);
         void w2.goHome(factsOf(dataRef.current), 1.2);
       }
     }
@@ -397,6 +427,7 @@ export default function OurUniverseApp() {
   // 자동 테스트용 디버그 핸들 (프리뷰 전용)
   useEffect(() => {
     (window as unknown as { __ou: unknown }).__ou = {
+      THREE,
       get world() { return worldRef.current; },
       get director() { return dirRef.current; },
       get data() { return dataRef.current; },
@@ -433,7 +464,7 @@ export default function OurUniverseApp() {
       return { label: `${NAMES[partnerOf(me)]}의 발사 준비를 기다리는 중`, act: undefined };
     }
     if (launched) return { label: '우주 지도 열기', act: () => setSheet('journey') };
-    if (nextBlock === 'locked') return { label: `${NAMES[partnerOf(me)]}이(가) 일기를 열면 조립할 수 있어요`, act: undefined };
+    if (nextBlock === 'locked') return { label: `${withIGa(NAMES[partnerOf(me)])} 일기를 열면 조립할 수 있어요`, act: undefined };
     return { label: '새 교환일기를 쓰면 다음 부품이 만들어져요', act: undefined };
   })();
 
@@ -484,29 +515,38 @@ export default function OurUniverseApp() {
         <button aria-label="화면 UI 다시 보기" onClick={() => setHideUi(false)} style={{ position: 'absolute', top: 'calc(env(safe-area-inset-top) + 10px)', right: 12, zIndex: 40, width: 40, height: 40, borderRadius: 20, border: `1px solid ${T.edge}`, background: 'rgba(0,0,0,0.35)', color: T.dim, fontSize: 16 }}>◱</button>
       )}
       {!(hideUi && !inFlow) && (
-      <div data-ui="top" style={{ position: 'absolute', top: 0, left: 0, right: 0, padding: 'calc(env(safe-area-inset-top) + 10px) 14px 0', display: 'flex', alignItems: 'center', gap: 8, zIndex: 10 }}>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontSize: 12, color: T.faint, letterSpacing: 1 }}>우리의 우주 · 프리뷰</div>
-          <div style={{ fontSize: 17, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            {st.custom.shipName} <span style={{ color: T.amber, fontWeight: 600, fontSize: 14 }}>{launched ? `탐험 ${jCount}` : `${upTo} / 30`}</span>
-          </div>
-          {launched && !inFlow && (
-            <div style={{ fontSize: 12, color: visiting ? T.cool : T.dim, textShadow: '0 1px 8px rgba(0,0,0,0.8)' }}>
-              {visiting ? `다시 방문 · ${LOCATIONS.find((l) => l.id === visiting)?.name}` : `현재 위치 · ${locationFor(jCount, launched)?.name ?? ''}`} · {journeyEvent(jCount)?.title ?? ''}
+      <div data-ui="top" style={{ position: 'absolute', top: 0, left: 0, right: 0, padding: 'calc(env(safe-area-inset-top) + 8px) 14px 0', zIndex: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: 11, color: T.faint, letterSpacing: 1, whiteSpace: 'nowrap' }}>우리의 우주 · 프리뷰</div>
+            <div style={{ fontSize: 17, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {st.custom.shipName} <span style={{ color: T.amber, fontWeight: 600, fontSize: 14 }}>{launched ? `탐험 ${jCount}` : `${upTo} / 30`}</span>
             </div>
-          )}
+          </div>
+          {/* 좁은 화면: 짧은 라벨 + 44px 터치 영역 */}
+          <Chip onClick={() => setData((d) => ({ ...d, me: partnerOf(d.me) }))} ariaLabel={`${withRo(NAMES[me])} 보는 중 — 눌러서 ${NAMES[partnerOf(me)]} 시점으로`}>{NAMES[me]} 시점 ⇄</Chip>
+          <Btn small onClick={() => setSheet('settings')} ariaLabel="설정" style={{ minWidth: 44, minHeight: 44, padding: 0, fontSize: 18 }}>⚙</Btn>
+          <Btn small kind="soft" onClick={() => setSheet('test')} ariaLabel="테스트 패널" style={{ minHeight: 44 }}>TEST</Btn>
         </div>
-        <Chip onClick={() => setData((d) => ({ ...d, me: partnerOf(d.me) }))}>{NAMES[me]}로 보는 중</Chip>
-        <Btn small onClick={() => setSheet('settings')} ariaLabel="설정">설정</Btn>
-        <Btn small kind="soft" onClick={() => setSheet('test')} ariaLabel="테스트 패널">TEST</Btn>
+        {launched && !inFlow && (
+          <div style={{ fontSize: 12, color: visiting ? T.cool : T.dim, textShadow: '0 1px 8px rgba(0,0,0,0.8)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginTop: 2 }}>
+            {visiting ? `다시 방문 · ${LOCATIONS.find((l) => l.id === visiting)?.name}` : `${locationFor(jCount, launched)?.name ?? ''} · ${journeyEvent(jCount)?.title ?? ''}`}
+          </div>
+        )}
+        {/* 진행 막대 — 발사 전: 30단계 / 발사 후: 다음 목적지까지 (부제 아래, 겹치지 않게 흐름 안에 둔다) */}
+        {started && (() => {
+          const rp = routePosition(jCount);
+          const frac = launched ? (rp.next ? rp.t : 1) : Math.min(upTo, 30) / 30;
+          return (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
+              <div style={{ flex: 1, height: 3, background: 'rgba(255,255,255,0.1)', borderRadius: 2 }}>
+                <div style={{ width: `${frac * 100}%`, height: '100%', background: T.amber, borderRadius: 2, transition: 'width .6s' }} />
+              </div>
+              {launched && !inFlow && rp.next && <div style={{ fontSize: 11, color: T.amber, whiteSpace: 'nowrap' }}>{rp.next.name}까지 {rp.remaining}편</div>}
+            </div>
+          );
+        })()}
       </div>
-      )}
-
-      {/* 진행 막대 */}
-      {started && !(hideUi && !inFlow) && (
-        <div data-ui="top" style={{ position: 'absolute', top: 'calc(env(safe-area-inset-top) + 62px)', left: 14, right: 14, height: 3, background: 'rgba(255,255,255,0.08)', borderRadius: 2, zIndex: 10 }}>
-          <div style={{ width: `${(Math.min(upTo, 30) / 30) * 100}%`, height: '100%', background: T.amber, borderRadius: 2, transition: 'width .6s' }} />
-        </div>
       )}
 
       {/* 성능 */}
@@ -520,9 +560,12 @@ export default function OurUniverseApp() {
 
       {/* 연출 자막 */}
       {caption && (
-        <div data-ui="top" style={{ position: 'absolute', top: 'calc(env(safe-area-inset-top) + 90px)', left: 0, right: 0, textAlign: 'center', zIndex: 12, pointerEvents: 'none', padding: '0 24px' }}>
-          <div style={{ fontFamily: T.serif, fontSize: caption.title.length <= 2 ? 56 : 24, fontWeight: 700, textShadow: '0 2px 20px rgba(0,0,0,0.6)' }}>{caption.title}</div>
-          {caption.sub && <div style={{ fontSize: 14, color: T.dim, marginTop: 6, textShadow: '0 1px 10px rgba(0,0,0,0.7)' }}>{caption.sub}</div>}
+        <div data-ui="top" style={{ position: 'absolute', top: 'calc(env(safe-area-inset-top) + 84px)', left: 0, right: 0, textAlign: 'center', zIndex: 12, pointerEvents: 'none', padding: '0 24px' }}>
+          {/* 뒤 장면(모니터 글자·케이지 링)과 겹쳐도 읽히게 옅은 딤 (OQ-07/19) */}
+          <div style={{ display: 'inline-block', padding: '10px 26px 12px', borderRadius: 999, background: 'radial-gradient(ellipse at center, rgba(10,8,6,0.55) 0%, rgba(10,8,6,0.32) 55%, rgba(10,8,6,0) 78%)' }}>
+            <div style={{ fontFamily: T.serif, fontSize: caption.title.length <= 2 ? 56 : 24, fontWeight: 700, textShadow: '0 2px 20px rgba(0,0,0,0.6)' }}>{caption.title}</div>
+            {caption.sub && <div style={{ fontSize: 14, color: 'rgba(245,236,222,0.86)', marginTop: 6, textShadow: '0 1px 10px rgba(0,0,0,0.7)', wordBreak: 'keep-all' }}>{caption.sub}</div>}
+          </div>
         </div>
       )}
 
@@ -569,7 +612,7 @@ export default function OurUniverseApp() {
         <>
           {/* 새 소식 (사람별 미감상 연출) */}
           {started && pend.length > 0 && (
-            <div style={{ position: 'absolute', top: 'calc(env(safe-area-inset-top) + 76px)', left: 14, right: 14, zIndex: 10 }}>
+            <div style={{ position: 'absolute', top: `calc(env(safe-area-inset-top) + ${launched ? 96 : 78}px)`, left: 14, right: 14, zIndex: 10 }}>
               <Panel style={{ padding: '10px 12px' }}>
                 <div style={{ fontSize: 12, color: T.faint, marginBottom: 6 }}>{NAMES[me]}에게 도착한 소식 {pend.length}</div>
                 {pend.slice(0, 2).map((p, i) => (
@@ -584,57 +627,56 @@ export default function OurUniverseApp() {
             </div>
           )}
 
-          {/* 작업대 대기열 */}
-          {started && queue.length > 0 && !launched && (
-            <div data-ui="bottom" style={{ position: 'absolute', left: 14, right: 14, bottom: 'calc(env(safe-area-inset-bottom) + 180px)', display: 'flex', gap: 6, overflowX: 'auto', zIndex: 10, touchAction: 'pan-x', WebkitOverflowScrolling: 'touch' }}>
-              {queue.map((c) => (
-                <div key={c.diaryId} style={{ flex: '0 0 auto', padding: '6px 10px', borderRadius: 12, border: `1px solid ${c.unlockedAt ? T.amber : T.edge}`, background: 'rgba(20,17,15,0.7)', fontSize: 12 }}>
-                  <div style={{ color: c.unlockedAt ? T.amber : T.faint }}>
-                    {c.index <= 30 ? `${c.index}. ${stageDef(c.index).title}` : `탐험 ${c.index}`}
-                  </div>
-                  <div style={{ color: T.faint, fontSize: 11 }}>{c.unlockedAt ? '조립 가능' : `${NAMES[partnerOf(c.authorId)]} 개봉 대기`}</div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* 감상 모드 */}
-          {launched && (
-            <div data-ui="bottom" style={{ position: 'absolute', left: 0, right: 0, bottom: 'calc(env(safe-area-inset-bottom) + 134px)', display: 'flex', gap: 6, overflowX: 'auto', padding: '0 14px', zIndex: 10, touchAction: 'pan-x' }}>
-              {visiting && <Chip active onClick={() => visitPlace(null)}>현재 위치로</Chip>}
-              <Chip active={mode === 'exterior' && autoOrbit} onClick={() => { const w = worldRef.current; if (!w) return; const on = !autoOrbit; setAutoOrbit(on); w.stage.controls.autoRotate = on && !!w.space && w.location?.kind !== 'surface'; w.stage.wake(400); }}>천천히 돌기</Chip>
-              <Chip onClick={() => applyMode('exterior')}>시점 처음으로</Chip>
-              <Chip active={mode === 'cockpit'} onClick={() => applyMode(mode === 'cockpit' ? 'exterior' : 'cockpit')}>조종석</Chip>
-              <Chip onClick={() => setSheet('places')}>지나온 장소</Chip>
-              <Chip onClick={() => setSheet('journey')}>항해 기록</Chip>
-              <Chip onClick={() => setHideUi(true)}>화면만 보기</Chip>
-            </div>
-          )}
-          {started && upTo >= 3 && !launched && (
-            <div data-ui="bottom" style={{ position: 'absolute', left: 0, right: 0, bottom: 'calc(env(safe-area-inset-bottom) + 134px)', display: 'flex', gap: 6, overflowX: 'auto', padding: '0 14px', zIndex: 10, touchAction: 'pan-x' }}>
-              <Chip onClick={() => setHideUi(true)}>화면만 보기</Chip>
-              {MODES.map((m) => (
-                <Chip key={m.id} active={mode === m.id} onClick={() => applyMode(m.id)}>
-                  {m.label}
-                </Chip>
-              ))}
-            </div>
-          )}
-
           {/* 하단 주요 동작 */}
           <div data-ui="bottom" style={{ position: 'absolute', left: 14, right: 14, bottom: 'calc(env(safe-area-inset-bottom) + 12px)', zIndex: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <Btn kind="primary" disabled={!primary.act} onClick={() => { unlockAudio(); primary.act?.(); }} style={{ width: '100%', minHeight: 54, fontSize: 16 }}>
+            {/* 작업대 대기열 (가로 스크롤) */}
+            {started && queue.length > 0 && !launched && (
+              <div style={{ display: 'flex', gap: 6, overflowX: 'auto', touchAction: 'pan-x', WebkitOverflowScrolling: 'touch', margin: '0 -14px', padding: '0 14px' }}>
+                {queue.map((c) => (
+                  <div key={c.diaryId} style={{ flex: '0 0 auto', padding: '6px 10px', borderRadius: 12, border: `1px solid ${c.unlockedAt ? T.amber : T.edge}`, background: 'rgba(20,17,15,0.7)', fontSize: 12 }}>
+                    <div style={{ color: c.unlockedAt ? T.amber : T.faint }}>
+                      {c.index <= 30 ? `${c.index}. ${stageDef(c.index).title}` : `탐험 ${c.index}`}
+                    </div>
+                    <div style={{ color: T.faint, fontSize: 11 }}>{c.unlockedAt ? '조립 가능' : `${NAMES[partnerOf(c.authorId)]} 개봉 대기`}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+            {/* 감상 칩 — 390px 폭에서도 모두 닿도록 줄바꿈 (가로 스크롤 뒤에 숨기지 않는다) */}
+            {launched && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, justifyContent: 'center' }}>
+                {visiting && <Chip active onClick={() => visitPlace(null)}>현재 위치로</Chip>}
+                <Chip active={mode === 'exterior' && autoOrbit} onClick={() => { const w = worldRef.current; if (!w) return; const on = !autoOrbit; setAutoOrbit(on); w.stage.controls.autoRotate = on && !!w.space && w.location?.kind !== 'surface'; w.stage.wake(400); }}>천천히 돌기</Chip>
+                <Chip onClick={() => applyMode('exterior')}>처음 시점</Chip>
+                <Chip active={mode === 'cockpit'} onClick={() => applyMode(mode === 'cockpit' ? 'exterior' : 'cockpit')}>조종석</Chip>
+                <Chip onClick={() => setSheet('places')}>지나온 장소</Chip>
+                <Chip onClick={() => setSheet('journey')}>항해 기록</Chip>
+                <Chip onClick={() => setHideUi(true)}>화면만 보기</Chip>
+              </div>
+            )}
+            {started && upTo >= 3 && !launched && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, justifyContent: 'center' }}>
+                <Chip onClick={() => setHideUi(true)}>화면만 보기</Chip>
+                {MODES.map((m) => (
+                  <Chip key={m.id} active={mode === m.id} onClick={() => applyMode(m.id)}>
+                    {m.label}
+                  </Chip>
+                ))}
+              </div>
+            )}
+            {/* 발사 이후의 '우주 지도 열기'는 상시 내비게이션이라 금빛 주 버튼 대신 낮은 비중으로 (E-26) — 장면 감상이 우선 */}
+            <Btn kind={launched && !pend.length ? 'soft' : 'primary'} disabled={!primary.act} onClick={() => { unlockAudio(); primary.act?.(); }} style={launched && !pend.length ? { width: '100%', minHeight: 46, fontSize: 15, border: '1px solid rgba(240,200,150,0.45)', color: '#f3d3ad' } : { width: '100%', minHeight: 54, fontSize: 16 }}>
               {primary.label}
             </Btn>
             {started && (
               <div style={{ display: 'flex', gap: 8 }}>
-                <Btn style={{ flex: 1 }} onClick={() => { unlockAudio(); const r = actWriteSeal(dataRef.current, me); setData(r.data); const n = r.data.state.credits.length; if (n > st.credits.length && n <= 30) void runFlow({ kind: 'craft', n }); else if (n > 30) say('탐험 일기가 기록됐어요'); }}>
+                <Btn style={{ flex: 1, whiteSpace: 'nowrap', padding: '10px 6px', fontSize: 14 }} onClick={() => { unlockAudio(); const r = actWriteSeal(dataRef.current, me); setData(r.data); const n = r.data.state.credits.length; if (n > st.credits.length && n <= 30) void runFlow({ kind: 'craft', n }); else if (n > 30) say('탐험 일기가 기록됐어요'); }}>
                   일기 봉인
                 </Btn>
-                <Btn style={{ flex: 1 }} disabled={upTo < 8} onClick={() => setSheet('controls')}>
+                <Btn style={{ flex: 1, whiteSpace: 'nowrap', padding: '10px 6px', fontSize: 14 }} disabled={upTo < 8} onClick={() => setSheet('controls')}>
                   작동 테스트
                 </Btn>
-                <Btn style={{ flex: 1 }} onClick={() => setSheet('custom')}>
+                <Btn style={{ flex: 1, whiteSpace: 'nowrap', padding: '10px 6px', fontSize: 14 }} onClick={() => setSheet('custom')}>
                   꾸미기
                 </Btn>
               </div>
@@ -643,9 +685,12 @@ export default function OurUniverseApp() {
         </>
       )}
 
+      {shipLoading && (
+        <div style={{ position: 'absolute', top: '42%', left: 0, right: 0, textAlign: 'center', zIndex: 25, color: T.dim, fontSize: 14, pointerEvents: 'none' }}>우주선 모델을 불러오는 중…</div>
+      )}
       {toast && (
         <div style={{ position: 'absolute', left: 0, right: 0, bottom: 'calc(env(safe-area-inset-bottom) + 220px)', textAlign: 'center', zIndex: 50, pointerEvents: 'none' }}>
-          <span style={{ background: 'rgba(0,0,0,0.75)', padding: '8px 14px', borderRadius: 12, fontSize: 13 }}>{toast}</span>
+          <span style={{ display: 'inline-block', maxWidth: 'calc(100vw - 40px)', background: 'rgba(0,0,0,0.75)', padding: '8px 14px', borderRadius: 12, fontSize: 13, wordBreak: 'keep-all', lineHeight: 1.45 }}>{toast}</span>
         </div>
       )}
 
@@ -722,7 +767,7 @@ export default function OurUniverseApp() {
       </Sheet>
 
       <Sheet open={sheet === 'journey'} onClose={() => setSheet(null)} title="우주 지도 · 여권" tall>
-        <JourneyPanel data={data} onPlay={(i) => void runFlow({ kind: 'journey', index: i })} onName={(name) => setData((d) => ({ ...d, state: { ...d.state, planetName: name.trim().slice(0, 16) || d.state.planetName, rev: d.state.rev + 1 } }))} />
+        <JourneyPanel data={data} onStamp={() => { const w = worldRef.current; w?.sound.play('thunk', { gain: 0.7, pitch: 1.25 }); w?.haptic.fire('snap'); }} onPlay={(i) => void runFlow({ kind: 'journey', index: i })} onName={(name) => setData((d) => ({ ...d, state: { ...d.state, planetName: name.trim().slice(0, 16) || d.state.planetName, rev: d.state.rev + 1 } }))} />
       </Sheet>
 
       <Sheet open={sheet === 'places'} onClose={() => setSheet(null)} title="지나온 장소 다시 보기">
@@ -758,7 +803,7 @@ export default function OurUniverseApp() {
           say={say}
         />
       </Sheet>
-      <style>{`@keyframes ouLoad { 0% { transform: translateX(-100%) } 100% { transform: translateX(260%) } }`}</style>
+      <style>{`@keyframes ouLoad { 0% { transform: translateX(-100%) } 100% { transform: translateX(260%) } } @keyframes ouStamp { 0% { transform: scale(1.9) rotate(-18deg); opacity: 0 } 55% { opacity: 1 } 70% { transform: scale(0.94) } 100% { transform: scale(1) } }`}</style>
     </div>
   );
 }
@@ -775,7 +820,7 @@ function describePending(p: PendingShow) {
     case 'unbox':
       return `${p.index}단계 상자가 도착했어요`;
     case 'assembled':
-      return `${NAMES[p.by]}이(가) 조립한 ${p.index}단계 · 처음부터 보기`;
+      return `${withIGa(NAMES[p.by])} 조립한 ${p.index}단계 · 처음부터 보기`;
     case 'launch':
       return '첫 발사 영상';
     case 'journey':
@@ -871,7 +916,7 @@ function Row({ k, v }: { k: string; v: string }) {
   return (
     <div style={{ display: 'flex', gap: 10, padding: '4px 0', borderBottom: `1px solid ${T.edge}` }}>
       <div style={{ width: 70, flex: '0 0 auto', color: T.faint }}>{k}</div>
-      <div>{v}</div>
+      <div style={{ wordBreak: 'keep-all', minWidth: 0 }}>{v}</div>
     </div>
   );
 }
@@ -958,10 +1003,9 @@ function ControlsPanel({ world }: { world: World | null }) {
 }
 
 // ───────────────────────── 우주 지도 · 여권 ─────────────────────────
-function JourneyPanel({ data, onPlay, onName }: { data: PreviewData; onPlay: (i: number) => void; onName: (s: string) => void }) {
+function JourneyPanel({ data, onPlay, onName, onStamp }: { data: PreviewData; onPlay: (i: number) => void; onName: (s: string) => void; onStamp?: () => void }) {
   const n = journeyCount(data.state);
   const pos = routePosition(n);
-  const stamps = visited(n);
   const [name, setName] = useState(data.state.planetName ?? '');
   const evs = [] as { i: number; title: string; type: string }[];
   for (let i = Math.max(31, n - 11); i <= n; i++) {
@@ -970,35 +1014,12 @@ function JourneyPanel({ data, onPlay, onName }: { data: PreviewData; onPlay: (i:
   }
   return (
     <div style={{ fontSize: 14 }}>
-      {/* 경로 지도 */}
-      <svg viewBox="0 0 340 120" style={{ width: '100%', height: 'auto', display: 'block', marginBottom: 8 }}>
-        <path d="M10 90 C 80 20, 160 110, 220 50 S 320 20, 330 60" fill="none" stroke="rgba(255,232,205,0.25)" strokeDasharray="3 5" />
-        {DESTINATIONS.map((dst, i) => {
-          const t = i / (DESTINATIONS.length - 1);
-          const x = 10 + t * 320;
-          const y = 90 - Math.sin(t * Math.PI * 1.6) * 40 + t * 10;
-          const reached = n >= dst.at;
-          return (
-            <g key={dst.body}>
-              <circle cx={x} cy={y} r={reached ? 7 : 5} fill={reached ? T.amber : 'rgba(255,255,255,0.18)'} />
-              <text x={x} y={y + 20} fontSize="9" fill={reached ? T.text : T.faint} textAnchor="middle">{dst.name}</text>
-            </g>
-          );
-        })}
-      </svg>
-      <Row k="현재 위치" v={`${pos.prev.name}${pos.next ? ` → ${pos.next.name} 구간 ${Math.round(pos.t * 100)}%` : ''}`} />
-      <Row k="다음 목적지" v={pos.next ? `${pos.next.name} · 일기 ${pos.remaining}편 남음` : '새로운 여정'} />
+      {/* 경로 지도 (세로) */}
+      <RouteMap count={n} />
+      <Row k="현재 위치" v={`${pos.prev.name}${pos.next ? ` → ${pos.next.name} ${Math.round(pos.t * 100)}%` : ''}`} />
+      <Row k="다음 목적지" v={pos.next ? `${pos.next.name} · ${pos.remaining}편 남음` : '새로운 여정'} />
       <Label>우주 여권</Label>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        {DESTINATIONS.map((d) => {
-          const has = stamps.some((s) => s.body === d.body);
-          return (
-            <div key={d.body} style={{ width: 70, height: 70, borderRadius: 35, border: `2px ${has ? 'solid' : 'dashed'} ${has ? T.rose : T.edge}`, display: 'grid', placeItems: 'center', textAlign: 'center', fontSize: 10, color: has ? T.rose : T.faint, transform: has ? `rotate(${(d.at % 17) - 8}deg)` : undefined }}>
-              {has ? d.stamp : d.name}
-            </div>
-          );
-        })}
-      </div>
+      <Passport count={n} me={data.me} shipName={data.state.custom.shipName} onStamp={onStamp} />
       <Label>최근 탐험 기록 (다시 보기)</Label>
       {evs.length === 0 && <div style={{ color: T.faint }}>발사 후 새 교환일기마다 탐험이 이어져요.</div>}
       {evs.reverse().map((e) => (

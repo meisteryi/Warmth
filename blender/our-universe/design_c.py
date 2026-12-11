@@ -11,7 +11,7 @@ from mathutils import Vector, Matrix
 import kit
 from kit import (wrap_cyl, subdivide_long_edges, box, cylinder, lathe, solid_lathe, shell_patch, facet_patch, oct_r, tube_path,
                  strut, hex_bolt, rivet, ring, torus, place, bm_merge, bevel_sharp, extrude_profile, airfoil_wing, TAU)
-from ship_common import (new_part, polar, D, bell, turbine, bolt_ring, bolt_ring_up, rivet_rows, seat, dashboard,
+from ship_common import (wing_detail, new_part, polar, D, bell, turbine, bolt_ring, bolt_ring_up, rivet_rows, seat, dashboard,
                          cockpit_floor, rcs_pod, nav_light, light_strip, decal_anchor)
 
 NAME = 'C'
@@ -257,6 +257,8 @@ def build(coll):
         for ri, (za, zb) in enumerate(zip(rows[:-1], rows[1:])):
             mat = 'hull_dark' if (key == 'skin_rear' or ri == 0) else 'hull'
             p.add(facet_patch(a_body, za + 0.004, zb - 0.004, ta + gap, tb - gap, 0.02, segs_z=2), mat)
+        # 이음새 뒤 받침 띠 (패널 사이 2.8cm 틈으로 내부가 보이던 문제, QA OQ-09)
+        p.add(facet_patch(lambda z: a_body(z) - 0.019, rows[0] + 0.01, rows[-1] - 0.01, ta - D(1.4), ta + D(1.4), 0.012, segs_z=2, bevel=0.002), 'gunmetal')
         # 투톤 경계 골드 벨트 (MLI 포일 느낌)
         p.add(facet_patch(lambda z: a_body(z) + 0.012, rows[1] - 0.022, rows[1] + 0.022, ta + gap, tb - gap, 0.014, segs_z=1), 'accent')
         # 점검 해치 (면 중앙 인셋 패널 + 손잡이)
@@ -294,7 +296,7 @@ def build(coll):
         seat(p, sx * 0.29, 0.06, Z_DECK + 0.07)
         parts[key] = p
     p = new_part('dashboard', (0, -0.6, Z_DECK + 0.08), coll)
-    dashboard(p, 0.78, Z_DECK + 0.09, D(-150), D(-30), screens=4, depth=0.2, height=0.22)
+    dashboard(p, 0.78, Z_DECK + 0.09, D(-150), D(-30), screens=4, depth=0.2, height=0.22, rmax=lambda zz: 0.85)
     parts['dashboard'] = p
 
     # ── 19 조종석 유리: 3면 각진 바이저 + 티타늄 프레임 + 턱 패널
@@ -343,6 +345,7 @@ def build(coll):
             bmesh.ops.scale(wing, vec=(-1, 1, 1), verts=wing.verts)
             bmesh.ops.reverse_faces(wing, faces=wing.faces)
         bmesh.ops.translate(wing, vec=hinge + Vector((sx * 0.01, 0, 0)), verts=wing.verts)
+        wing_detail(p, wing, pv, (0, 0, 1), sx, line_mat='titanium')
         p.add(wing, 'hull', pv)
         le = tube_path([hinge + Vector((sx * (0.01 + x), yle - 0.004, 0)) for (yle, yte, x, z) in secs[:-1]], 0.01, segs=8, smooth_corners=0.08)
         p.add(le, 'accent', pv)

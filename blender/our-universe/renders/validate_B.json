@@ -3,15 +3,16 @@
  "tol_m": 0.004,
  "final": {
   "skin_lower|lights": 7,
-  "skin_left|wing_left": 5,
+  "skin_left|wing_left": 23,
   "skin_left|rcs": 6,
-  "skin_left|emblem": 19,
-  "skin_right|wing_right": 5,
-  "skin_right|rcs": 4,
-  "skin_right|emblem": 20,
+  "skin_left|emblem": 21,
+  "skin_right|wing_right": 22,
+  "skin_right|rcs": 6,
+  "skin_right|emblem": 22,
   "skin_rear|rcs": 14,
   "cockpit_floor|seat_1": 8,
   "cockpit_floor|seat_2": 8,
+  "cockpit_floor|dashboard": 23,
   "seat_1|canopy": 4,
   "seat_2|canopy": 5,
   "nose|antenna": 23,
@@ -26,13 +27,13 @@
    "engine_right": 4
   },
   "skin_rear": {
-   "engine_left": 8,
-   "engine_right": 6
+   "engine_left": 13,
+   "engine_right": 9
   },
   "lights": {
    "skin_lower": 4,
-   "skin_left": 8,
-   "skin_right": 8,
+   "skin_left": 7,
+   "skin_right": 6,
    "nose": 4
   }
  }

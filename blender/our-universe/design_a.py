@@ -12,7 +12,7 @@ from mathutils import Vector, Matrix
 import kit
 from kit import (wrap_cyl, subdivide_long_edges, box, cylinder, lathe, solid_lathe, shell_patch, tube_path, strut, hex_bolt, rivet, ring, torus,
                  place, bm_merge, bevel_sharp, extrude_profile, airfoil_wing, TAU)
-from ship_common import (new_part, polar, D, bell, turbine, bolt_ring, bolt_ring_up, rivet_rows, seat, dashboard,
+from ship_common import (wing_detail, new_part, polar, D, bell, turbine, bolt_ring, bolt_ring_up, rivet_rows, seat, dashboard,
                          cockpit_floor, rcs_pod, nav_light, light_strip, decal_anchor)
 
 NAME = 'A'
@@ -268,7 +268,8 @@ def build(coll):
     rows = [Z_BODY0, 1.68, 2.065, 2.135, 2.53, Z_BODY1]
     rbody = lambda z: R
     gap = D(0.6)
-    sectors = {'skin_left': (D(-88), D(28)), 'skin_rear': (D(32), D(148)), 'skin_right': (D(152), D(268))}
+    # 세 패널이 맞닿게 (이전 4° 틈 → 정면 중앙 세로 틈, QA OQ-09) + 이음새 뒤 받침 띠
+    sectors = {'skin_left': (D(-90), D(30)), 'skin_rear': (D(30), D(150)), 'skin_right': (D(150), D(270))}
     for key, (ta, tb) in sectors.items():
         mid = (ta + tb) / 2
         p = new_part(key, polar(R, mid, (Z_BODY0 + Z_BODY1) / 2), coll)
@@ -290,6 +291,7 @@ def build(coll):
                         p.add(shell_patch(lambda z: R + 0.006, z0t + 0.003, z1t - 0.003, a0 + D(0.25), a1 - D(0.25), 0.008, 2, 2, bevel=0.002), 'ceramic')
             else:
                 p.add(shell_patch(rbody, za + 0.004, zb - 0.004, ta + gap, tb - gap, 0.02, bevel=0.005), 'hull')
+        p.add(shell_patch(lambda z: R - 0.019, Z_BODY0 + 0.01, Z_BODY1 - 0.01, ta - D(1.5), ta + D(1.5), 0.012, segs_z=8, bevel=0.002), 'gunmetal')
         # 중간 벨트(티타늄) + 체결 볼트
         em0, em1 = D(-90) - D(18), D(-90) + D(18)
         belt_ranges = [(ta + gap, tb - gap)]
@@ -332,7 +334,7 @@ def build(coll):
 
     # ── 18 조종 계기판
     p = new_part('dashboard', (0, -0.62, Z_DECK + 0.07), coll)
-    dashboard(p, 0.83, Z_DECK + 0.09, D(-148), D(-32), screens=3, depth=0.2, height=0.22)
+    dashboard(p, 0.83, Z_DECK + 0.09, D(-148), D(-32), screens=3, depth=0.2, height=0.22, rmax=lambda zz: (r_visor(zz) if zz > Z_VISOR0 else R) - 0.04)
     parts['dashboard'] = p
 
     # ── 19 조종석 유리창: 랩어라운드 바이저 + 크롬 림 + 중앙 멀리언 + 턱 패널
@@ -406,6 +408,7 @@ def build(coll):
             bmesh.ops.scale(wing, vec=(-1, 1, 1), verts=wing.verts)
             bmesh.ops.reverse_faces(wing, faces=wing.faces)
         bmesh.ops.translate(wing, vec=hinge + Vector((sx * 0.03, 0, 0)), verts=wing.verts)
+        wing_detail(p, wing, pv, (0, 1, 0), sx, line_mat='titanium')
         p.add(wing, 'hull', pv)
         # 앞전 크롬 스트립 · 날개 끝 포인트 캡 · 스파 라인
         # 날개 끝 포인트 캡(커스터마이징 색) — 끝단 단면을 감싸는 둥근 캡
