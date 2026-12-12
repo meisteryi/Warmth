@@ -165,6 +165,24 @@ export function subscribeAuthUser(callback: (user: User | null) => void): () => 
   return onAuthStateChanged(auth, callback);
 }
 
+/**
+ * 스플래시 화면 유지 동안 저장된 Firebase Auth(Google/익명) 세션 복원 완료를 대기한다.
+ * 오프라인/저속 환경에서도 앱 진입이 멈추지 않도록 최대 timeoutMs 후 안전하게 반환한다.
+ */
+export async function waitForAuthReady(timeoutMs: number = 2000): Promise<User | null> {
+  if (typeof window === 'undefined' || EMULATOR_HOST) return null;
+  if (auth.currentUser) return auth.currentUser;
+  try {
+    await Promise.race([
+      auth.authStateReady(),
+      new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
+    ]);
+  } catch {
+    // 복원 대기 실패 시에도 앱 진입을 막지 않음
+  }
+  return auth.currentUser;
+}
+
 export { doc, setDoc, updateDoc, collection, getDoc, getDocs } from 'firebase/firestore';
 
 export default app;

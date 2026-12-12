@@ -84,6 +84,7 @@ import {
   completeGoogleRedirectIfNeeded,
   signOutGoogle,
   subscribeAuthUser,
+  waitForAuthReady,
 } from '@/lib/firebase';
 import {
   registerServiceWorker,
@@ -357,13 +358,22 @@ export default function HomePage() {
     isLastLeaverWarningOpen,
   ]);
 
-  // 앱 진입 시 스플래시 화면: 온기 브랜드 스플래시 화면을 850ms 유지 후 부드러운 페이드아웃
+  // 앱 진입 시 스플래시 화면: 최소 900ms 유지 + 저장된 Google/Firebase 세션 복원 대기 (최대 2.2초 상한)
   useEffect(() => {
+    let active = true;
     queueMicrotask(() => setIsMounted(true));
-    const splashTimer = setTimeout(() => {
-      setShowSplash(false);
-    }, 850);
-    return () => clearTimeout(splashTimer);
+    const minSplash = new Promise<void>((resolve) => setTimeout(resolve, 900));
+    const authRestore = waitForAuthReady(2200).then((restoredUser) => {
+      if (active && isGoogleUser(restoredUser)) {
+        setGoogleUser(restoredUser);
+      }
+    });
+    Promise.all([minSplash, authRestore]).finally(() => {
+      if (active) setShowSplash(false);
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   // 매일 새벽 04:00 리셋 타이머 (1초 간격 갱신)
@@ -1772,8 +1782,8 @@ export default function HomePage() {
           </div>
         )}
 
-        {/* Google 계정 연결 유도 배너 (홈 화면에서 아직 Google 미연결 시 1줄 안내) */}
-        {showGoogleLinkBanner && !googleUser && uiState === 'VIEW_HOME' && activeRoomCode && activeRoomCode !== '777777' && (
+        {/* Google 계정 연결 유도 배너 (세션 복원 완료 후, 홈 화면에서 아직 Google 미연결 시 1줄 안내) */}
+        {isAuthReady && showGoogleLinkBanner && !googleUser && uiState === 'VIEW_HOME' && activeRoomCode && activeRoomCode !== '777777' && (
           <div className="w-full max-w-sm sm:max-w-md mx-auto mb-3 px-3.5 py-2.5 rounded-xl bg-[#FAF5EC] border border-[#E8DFC8] shadow-sm flex items-center justify-between gap-2.5 text-xs text-stone-700 z-10 transition-all">
             <div className="flex items-center gap-2 flex-1 min-w-0">
               <span className="text-base flex-shrink-0">🔐</span>
