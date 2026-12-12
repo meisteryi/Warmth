@@ -60,24 +60,37 @@ export const storage = getStorage(app);
 let authInitPromise: Promise<User | null> | null = null;
 
 /**
- * 무중단 Firebase 익명 인증 보장 헬퍼
- * - 이미 로그인된 세션이 있으면 즉시 반환
- * - 에뮬레이터 환경이거나 콘솔에서 익명 로그인이 아직 비활성 상태면 null을 반환해 기존 사용자 접근을 차단하지 않음
+ * 무중단 Firebase 인증 보장 헬퍼
+ * - 앱 재시작 시 IndexedDB/localStorage에 저장된 기존 Google/익명 세션 복원(`authStateReady`)을 먼저 기다린다.
+ * - 이미 로그인된 세션(특히 Google 계정)이 있으면 절대 덮어쓰지 않고 그대로 반환한다.
+ * - 복원된 세션이 전혀 없을 때만 익명 로그인으로 폴백한다.
  */
 export async function ensureFirebaseAuth(): Promise<User | null> {
   if (typeof window === 'undefined' || EMULATOR_HOST) return null;
   if (auth.currentUser) return auth.currentUser;
   if (authInitPromise) return authInitPromise;
 
-  authInitPromise = signInAnonymously(auth)
-    .then((cred) => cred.user)
-    .catch((err) => {
-      console.warn('[Firebase Auth] anonymous sign-in skipped:', err?.code || err);
+  authInitPromise = (async () => {
+    try {
+      await auth.authStateReady();
+    } catch {
+      // authStateReady 실패 시에도 아래 로직으로 안전하게 폴백
+    }
+
+    if (auth.currentUser) {
+      return auth.currentUser;
+    }
+
+    try {
+      const cred = await signInAnonymously(auth);
+      return cred.user;
+    } catch (err: unknown) {
+      console.warn('[Firebase Auth] anonymous sign-in skipped:', (err as { code?: string })?.code || err);
       return null;
-    })
-    .finally(() => {
-      authInitPromise = null;
-    });
+    }
+  })().finally(() => {
+    authInitPromise = null;
+  });
 
   return authInitPromise;
 }
