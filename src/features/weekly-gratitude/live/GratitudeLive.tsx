@@ -20,7 +20,7 @@ import { soundEngine } from '@/lib/audio';
 import FeatureBoundary from '@/components/FeatureBoundary';
 import { resolveCoupleMembers, type CoupleMembers } from '@/features/daily-discovery/store';
 import type { GratitudeEntry, GratitudeItem, GratitudeWeek } from '../types';
-import { getLatestArrivedWeekKey } from '../schedule';
+import { getLatestArrivedWeekKey, isArrivalSunday } from '../schedule';
 import { countGratitudeMoments, emptyGratitudeItems, listRevealedMoments } from '../rules';
 import { buildGratitudeArchive } from '../archive';
 import { WEEKLY_GRATITUDE_ENABLED } from '../flags';
@@ -271,6 +271,7 @@ function GratitudeHomeInner({
   const members = useMembers(roomData, userName);
   const store = useStore(roomCode);
   const now = useClock();
+  const isSundayOpen = isArrivalSunday(now);
   const latestKey = getLatestArrivedWeekKey(now);
   const { weeks, failed } = useGratitudeWeeks(store);
   const [ensureFailed, setEnsureFailed] = useState(false);
@@ -278,14 +279,14 @@ function GratitudeHomeInner({
   const byKey = useMemo(() => new Map((weeks ?? []).map((w) => [w.weekKey, w])), [weeks]);
   const flow = useComposeFlow({ roomCode, store, members, userName, weekDoc: (k) => byKey.get(k) ?? null, onToast });
 
-  // 일요일 08:00 이후 이번 주 노트 확정 (먼저 연 기기가 한 번만)
+  // 매주 일요일 08:00(KST) 이후에만 이번 주 노트 확정 (그 전에는 잠금 상태 유지)
   useEffect(() => {
-    if (!store || !members) return;
+    if (!store || !members || !isSundayOpen) return;
     store.ensureLatestWeek().catch((e) => {
       console.warn('[Gratitude] ensure week failed:', e);
       setEnsureFailed(true);
     });
-  }, [store, members, latestKey]);
+  }, [store, members, latestKey, isSundayOpen]);
 
   const myInfo = members ? (roomData as RoomWithPrefs | null)?.memberInfo?.[members.myId] : undefined;
   const notifyPref = myInfo?.gratitudePrefs?.notify !== false;
@@ -321,18 +322,30 @@ function GratitudeHomeInner({
     <>
       <GratitudeHomeCard
         nowMs={now}
-        week={cardWeek}
+        week={isSundayOpen ? cardWeek : null}
         me={me}
         partner={partner}
         myCount={myCount}
         hasDraft={Boolean(myDraft && countGratitudeMoments(myDraft.items) > 0)}
-        olderPendingWeekKeys={older}
+        olderPendingWeekKeys={isSundayOpen ? older : []}
         revealedMomentCount={revealedMomentCount}
+        lockedUntilSunday={!isSundayOpen}
+        onLockedClick={() =>
+          onToast?.(
+            lang === 'en'
+              ? '🍀 Gratitude letters open every Sunday at 8 AM (KST).'
+              : '🍀 감사 편지는 매주 일요일 오전 8시에 열려요.'
+          )
+        }
         onOpenNote={(weekKey) => {
+          if (!isSundayOpen) return;
           const doc = byKey.get(weekKey);
           if (doc && !doc.openedAt?.[me.id]) store.markOpened(weekKey, me.id).catch((e) => console.warn('[Gratitude] open failed:', e));
         }}
-        onWrite={flow.openCompose}
+        onWrite={(weekKey) => {
+          if (!isSundayOpen) return;
+          flow.openCompose(weekKey);
+        }}
         onViewReveal={(weekKey) => void flow.openReveal(weekKey, false)}
         onOpenJar={() => void openJar()}
       />

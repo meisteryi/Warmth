@@ -9,7 +9,7 @@
  */
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { Check, ChevronRight, Clover, Feather, PackageOpen, PencilLine } from 'lucide-react';
+import { Check, ChevronRight, Clover, Feather, Lock, PackageOpen, PencilLine } from 'lucide-react';
 import { useLanguage } from '@/lib/i18n';
 import { soundEngine } from '@/lib/audio';
 import { formatKstClock } from '../../daily-discovery/schedule';
@@ -34,6 +34,9 @@ export interface GratitudeHomeCardProps {
   onWrite: (weekKey: string) => void;
   onViewReveal: (weekKey: string) => void;
   onOpenJar: () => void;
+  /** 일요일 오전 8시(KST) 전까지 메인 화면 편지 잠금 */
+  lockedUntilSunday?: boolean;
+  onLockedClick?: () => void;
   /** 테스트 패널: 접힌 노트부터 다시 재생 */
   replayToken?: number;
   forceFolded?: boolean;
@@ -94,6 +97,7 @@ export default function GratitudeHomeCard(p: GratitudeHomeCardProps) {
   };
 
   const showFolded = week && (!opened || phase === 'opening');
+  const isLocked = Boolean(p.lockedUntilSunday);
 
   return (
     <section
@@ -108,15 +112,50 @@ export default function GratitudeHomeCard(p: GratitudeHomeCardProps) {
           </span>
           {c.featureName}
         </h3>
-        {week && (
+        {!isLocked && week && (
           <span className="text-[11.5px] font-sans-ui text-stone-500" data-testid="gratitude-week-label">
             {formatWeekTitle(week.weekKey, lang)} · {formatWeekRange(week.weekKey)}
+          </span>
+        )}
+        {isLocked && (
+          <span className="inline-flex items-center gap-1 text-[11px] font-sans-ui text-stone-500 bg-[#F4EFE4] border border-[#E3DAC6] px-2 py-0.5 rounded-full">
+            <Lock className="w-3 h-3 text-stone-400" />
+            {lang === 'en' ? 'Sun 8 AM' : '일요일 오전 8시'}
           </span>
         )}
       </header>
 
       <AnimatePresence mode="wait" initial={false}>
-        {showFolded ? (
+        {isLocked ? (
+          <motion.button
+            key="locked"
+            type="button"
+            data-testid="gratitude-note-locked"
+            onClick={() => p.onLockedClick?.()}
+            exit={{ opacity: 0, scale: 0.97 }}
+            transition={{ duration: 0.18 }}
+            className="w-full pt-5 pb-2 flex flex-col items-center gap-3 cursor-pointer focus:outline-none select-none"
+            aria-label={lang === 'en' ? 'Opens every Sunday at 8 AM (KST)' : '매주 일요일 오전 8시에 열려요'}
+          >
+            <div className="relative opacity-85">
+              <GratitudeNoteArt state="folded" width={176} timeScale={p.timeScale} />
+              <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-stone-800/85 text-amber-50 text-[10.5px] font-sans-ui shadow-sm whitespace-nowrap">
+                <Lock className="w-2.5 h-2.5" />
+                {lang === 'en' ? 'Locked until Sun 8 AM' : '일요일 오전 8시 오픈'}
+              </span>
+            </div>
+            <div className="text-center pt-1">
+              <p className="font-serif-warm font-bold text-stone-700 text-[14.5px]">
+                {lang === 'en'
+                  ? 'Your gratitude letter opens every Sunday at 8 AM'
+                  : '감사 편지는 매주 일요일 오전 8시에 열려요'}
+              </p>
+              <p className="mt-0.5 text-[12px] text-stone-500 font-sans-ui">
+                {c.nextArrival(nextArrivalLabel(p.nowMs, lang))}
+              </p>
+            </div>
+          </motion.button>
+        ) : showFolded ? (
           <motion.button
             key="folded"
             type="button"
