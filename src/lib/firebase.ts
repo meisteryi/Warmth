@@ -6,7 +6,17 @@ import {
   persistentMultipleTabManager,
   connectFirestoreEmulator
 } from 'firebase/firestore';
-import { getAuth, signInAnonymously, type User } from 'firebase/auth';
+import {
+  getAuth,
+  signInAnonymously,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
+  signOut,
+  onAuthStateChanged,
+  type User,
+} from 'firebase/auth';
 import { getStorage } from 'firebase/storage';
 import { getSecureFirebaseConfig } from './secureKeys';
 
@@ -70,6 +80,76 @@ export async function ensureFirebaseAuth(): Promise<User | null> {
     });
 
   return authInitPromise;
+}
+
+/** 현재 사용자가 Google 계정으로 정식 로그인되어 있는지 여부 */
+export function isGoogleUser(user: User | null | undefined): boolean {
+  if (!user || user.isAnonymous) return false;
+  return user.providerData.some((p) => p?.providerId === 'google.com');
+}
+
+/**
+ * Google 로그인 (팝업 우선, 모바일/PWA 팝업 차단 환경에서는 리다이렉트 자동 폴백)
+ */
+export async function signInWithGoogle(): Promise<{ user: User | null; redirected: boolean; cancelled?: boolean; error?: string }> {
+  if (typeof window === 'undefined') return { user: null, redirected: false };
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  try {
+    const result = await signInWithPopup(auth, provider);
+    return { user: result.user, redirected: false };
+  } catch (err: unknown) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      return { user: null, redirected: false, cancelled: true };
+    }
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment'
+    ) {
+      try {
+        await signInWithRedirect(auth, provider);
+        return { user: null, redirected: true };
+      } catch (redirErr: unknown) {
+        return {
+          user: null,
+          redirected: false,
+          error: (redirErr as { message?: string })?.message || 'Google 로그인 리다이렉트에 실패했습니다.',
+        };
+      }
+    }
+    return {
+      user: null,
+      redirected: false,
+      error: (err as { message?: string })?.message || 'Google 로그인에 실패했습니다.',
+    };
+  }
+}
+
+/** 리다이렉트 Google 로그인 복귀 시 결과 완료 처리 */
+export async function completeGoogleRedirectIfNeeded(): Promise<User | null> {
+  if (typeof window === 'undefined' || EMULATOR_HOST) return null;
+  try {
+    const result = await getRedirectResult(auth);
+    return result?.user || null;
+  } catch (err) {
+    console.warn('[Firebase Auth] redirect result skipped:', err);
+    return null;
+  }
+}
+
+export async function signOutGoogle(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  try {
+    await signOut(auth);
+  } catch (err) {
+    console.warn('[Firebase Auth] signOut error:', err);
+  }
+}
+
+export function subscribeAuthUser(callback: (user: User | null) => void): () => void {
+  if (typeof window === 'undefined' || EMULATOR_HOST) return () => {};
+  return onAuthStateChanged(auth, callback);
 }
 
 export { doc, setDoc, updateDoc, collection, getDoc, getDocs } from 'firebase/firestore';

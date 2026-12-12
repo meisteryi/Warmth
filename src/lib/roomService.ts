@@ -16,7 +16,8 @@ import {
   limit,
   Unsubscribe 
 } from 'firebase/firestore';
-import { db, ensureFirebaseAuth } from './firebase';
+import { db, ensureFirebaseAuth, isGoogleUser } from './firebase';
+import type { User } from 'firebase/auth';
 import { DiaryData, DiaryReaction, MonthlyRecapData, RoomData, sanitizeDiaryReaction, sortDiariesWithAlternatingAuthors } from '@/types/diary';
 import { 
   encryptDiaryData, 
@@ -1355,13 +1356,14 @@ export async function saveMonthlyRecapToRoom(
  */
 export async function bindAuthUidToRoom(
   roomCode: string,
-  memberUid: string
+  memberUid: string,
+  explicitUser?: User | null
 ): Promise<boolean> {
   if (!roomCode || !memberUid || roomCode === '777777' || typeof window === 'undefined') {
     return false;
   }
   try {
-    const user = await ensureFirebaseAuth();
+    const user = explicitUser ?? (await ensureFirebaseAuth());
     if (!user?.uid) return false;
 
     const roomRef = doc(db, 'rooms', roomCode);
@@ -1375,7 +1377,11 @@ export async function bindAuthUidToRoom(
     if (!isKnownMember) return false;
 
     const currentAuthMap = room.authMap || {};
-    if (currentAuthMap[user.uid] === memberUid) return true;
+    const isGoogle = isGoogleUser(user);
+    const alreadyBound =
+      currentAuthMap[user.uid] === memberUid &&
+      (!isGoogle || room.memberInfo?.[memberUid]?.authUid === user.uid);
+    if (alreadyBound) return true;
 
     // 다른 authUid가 이미 2개 슬롯을 모두 점유 중이면 외부인 무단 등록 차단
     const distinctBoundSlots = new Set(Object.values(currentAuthMap));
@@ -1383,13 +1389,52 @@ export async function bindAuthUidToRoom(
       return false;
     }
 
-    await updateDoc(roomRef, {
+    const updates: Record<string, unknown> = {
       [`authMap.${user.uid}`]: memberUid,
-    });
+    };
+    if (isGoogle) {
+      updates[`memberInfo.${memberUid}.authUid`] = user.uid;
+      if (user.email) {
+        updates[`memberInfo.${memberUid}.authEmail`] = user.email;
+      }
+    }
+
+    await updateDoc(roomRef, updates);
     return true;
   } catch (e) {
     console.warn('[Firebase Auth] bindAuthUidToRoom skipped:', e);
     return false;
+  }
+}
+
+export interface MyGoogleRoomResult {
+  found: boolean;
+  roomCode?: string;
+  memberUid?: string;
+  userName?: string;
+  partnerName?: string;
+  role?: 'CREATOR' | 'PARTNER';
+}
+
+/**
+ * 17. Google 로그인된 사용자의 ID Token으로 서버(/api/auth/my-room/)에서
+ * 본인 계정에 연결된 기존 온기 방을 안전하게 조회 (브라우저/기기 변경 시 자동 재연결)
+ */
+export async function lookupMyRoomByGoogleAuth(user: User): Promise<MyGoogleRoomResult> {
+  try {
+    const idToken = await user.getIdToken();
+    const res = await fetch('/api/auth/my-room/', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+        'Content-Type': 'application/json',
+      },
+    });
+    if (!res.ok) return { found: false };
+    return (await res.json()) as MyGoogleRoomResult;
+  } catch (err) {
+    console.warn('[Firebase Auth] lookupMyRoomByGoogleAuth error:', err);
+    return { found: false };
   }
 }
 

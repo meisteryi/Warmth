@@ -70,11 +70,21 @@ import {
   updateUserProfileInFirestore,
   isRoomUnmatchedExpired,
   backfillRoomDiariesWarmthOnce,
-  bindAuthUidToRoom
+  bindAuthUidToRoom,
+  lookupMyRoomByGoogleAuth
 } from '@/lib/roomService';
 import { decryptDiaryData, decryptKnockData } from '@/lib/crypto';
 import { doc, getDoc, deleteDoc } from 'firebase/firestore';
-import { db, ensureFirebaseAuth } from '@/lib/firebase';
+import type { User } from 'firebase/auth';
+import {
+  db,
+  ensureFirebaseAuth,
+  isGoogleUser,
+  signInWithGoogle,
+  completeGoogleRedirectIfNeeded,
+  signOutGoogle,
+  subscribeAuthUser,
+} from '@/lib/firebase';
 import {
   registerServiceWorker,
   subscribeToWebPush,
@@ -263,6 +273,16 @@ export default function HomePage() {
   const [isMounted, setIsMounted] = useState(false);
   const [isAuthReady, setIsAuthReady] = useState(false);
   const [showSplash, setShowSplash] = useState(true);
+  const [googleUser, setGoogleUser] = useState<User | null>(null);
+  const [isGoogleAuthBusy, setIsGoogleAuthBusy] = useState(false);
+  const [showGoogleLinkBanner, setShowGoogleLinkBanner] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return localStorage.getItem('warmth_google_banner_dismissed') !== '1';
+    } catch {
+      return true;
+    }
+  });
 
   // 실시간 노크 수신 상태
   const [receivedKnock, setReceivedKnock] = useState<KnockData | null>(null);
@@ -1062,6 +1082,151 @@ export default function HomePage() {
     showToast(`🎉 ${partner} 님과 연결되었습니다! 둘만의 온기 홈에 오신 것을 환영합니다.`);
   };
 
+  // Google 계정 로그인 상태 구독 및 리다이렉트 복귀 처리
+  const handleMatchedRef = useRef(handleMatched);
+  useEffect(() => {
+    handleMatchedRef.current = handleMatched;
+  });
+
+  useEffect(() => {
+    let active = true;
+    const unsub = subscribeAuthUser((user) => {
+      if (!active) return;
+      setGoogleUser(isGoogleUser(user) ? user : null);
+    });
+
+    completeGoogleRedirectIfNeeded()
+      .then(async (redirectUser) => {
+        if (!active || !redirectUser || !isGoogleUser(redirectUser)) return;
+        setGoogleUser(redirectUser);
+        const savedRoom = sessionStore.get(STORAGE_KEYS.ROOM_CODE);
+        if (savedRoom) {
+          await bindAuthUidToRoom(savedRoom, getOrCreateUserId(), redirectUser);
+          showToast(`✅ Google 계정(${redirectUser.email || '연결됨'})이 일기장에 연결되었습니다.`);
+        } else {
+          setIsGoogleAuthBusy(true);
+          try {
+            const found = await lookupMyRoomByGoogleAuth(redirectUser);
+            if (!active) return;
+            if (found.found && found.roomCode && found.memberUid) {
+              setExplicitUserId(found.memberUid);
+              await handleMatchedRef.current(
+                found.roomCode,
+                found.userName || '나',
+                found.partnerName || '상대방',
+                found.role
+              );
+            } else {
+              showToast('연결된 일기장을 찾지 못했어요. 기존 방 코드로 한 번 입장한 뒤 설정에서 연결해 주세요.');
+            }
+          } finally {
+            if (active) setIsGoogleAuthBusy(false);
+          }
+        }
+      })
+      .catch((err) => {
+        console.warn('[auth] Google redirect completion failed:', err);
+      });
+
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [showToast]);
+
+  // 로그인된 Google 계정이 있고 방에 입장해 있으면 자동으로 rooms/{roomCode}.authMap에 바인딩 유지
+  useEffect(() => {
+    if (!googleUser || !activeRoomCode || uiState === 'VIEW_ONBOARDING') return;
+    void bindAuthUidToRoom(activeRoomCode, getOrCreateUserId(), googleUser);
+  }, [googleUser, activeRoomCode, uiState]);
+
+  const handleLinkGoogleAccount = async () => {
+    if (isGoogleAuthBusy) return;
+    setIsGoogleAuthBusy(true);
+    try {
+      const result = await signInWithGoogle();
+      if (result.redirected) return; // 모바일/PWA 리다이렉트 진행 중
+      if (result.cancelled) {
+        showToast('Google 로그인이 취소되었습니다.');
+        return;
+      }
+      if (!result.user) {
+        showToast(result.error || 'Google 계정 연결에 실패했습니다. 잠시 후 다시 시도해 주세요.');
+        return;
+      }
+      setGoogleUser(result.user);
+      if (activeRoomCode) {
+        await bindAuthUidToRoom(activeRoomCode, getOrCreateUserId(), result.user);
+      }
+      showToast(`✅ Google 계정(${result.user.email || '연결됨'})이 일기장에 연결되었습니다!`);
+    } catch (err) {
+      console.warn('[auth] Google link failed:', err);
+      showToast('Google 계정 연결에 실패했습니다. 잠시 후 다시 시도해 주세요.');
+    } finally {
+      setIsGoogleAuthBusy(false);
+    }
+  };
+
+  const handleGoogleOnboardingLogin = async () => {
+    if (isGoogleAuthBusy) return;
+    setIsGoogleAuthBusy(true);
+    try {
+      let authedUser: User | null = googleUser && isGoogleUser(googleUser) ? googleUser : null;
+      if (!authedUser) {
+        const result = await signInWithGoogle();
+        if (result.redirected) return; // 리다이렉트 진행 중
+        if (result.cancelled) {
+          showToast('Google 로그인이 취소되었습니다.');
+          return;
+        }
+        if (!result.user) {
+          showToast(result.error || 'Google 로그인에 실패했습니다. 잠시 후 다시 시도해 주세요.');
+          return;
+        }
+        authedUser = result.user;
+      }
+      setGoogleUser(authedUser);
+      const found = await lookupMyRoomByGoogleAuth(authedUser);
+      if (found.found && found.roomCode && found.memberUid) {
+        setExplicitUserId(found.memberUid);
+        await handleMatched(
+          found.roomCode,
+          found.userName || '나',
+          found.partnerName || '상대방',
+          found.role
+        );
+      } else {
+        showToast('아직 이 Google 계정에 연결된 일기장이 없습니다. 방 코드로 입장 후 설정에서 연결해 주세요.');
+      }
+    } catch (err) {
+      console.warn('[auth] Google onboarding login failed:', err);
+      showToast('Google 로그인에 실패했습니다. 잠시 후 다시 시도해 주세요.');
+    } finally {
+      setIsGoogleAuthBusy(false);
+    }
+  };
+
+  const handleSignOutGoogle = async () => {
+    if (isGoogleAuthBusy) return;
+    setIsGoogleAuthBusy(true);
+    try {
+      await signOutGoogle();
+      setGoogleUser(null);
+      showToast('Google 계정 로그아웃되었습니다. 기존 일기장은 그대로 유지됩니다.');
+    } catch {
+      showToast('로그아웃 처리 중 오류가 발생했습니다.');
+    } finally {
+      setIsGoogleAuthBusy(false);
+    }
+  };
+
+  const handleDismissGoogleBanner = () => {
+    setShowGoogleLinkBanner(false);
+    try {
+      localStorage.setItem('warmth_google_banner_dismissed', '1');
+    } catch {}
+  };
+
   // 방 나가기 (1단계로 깔끔하게 처리)
   const handleLeaveRoom = () => {
     // 둘 중 마지막에 나가는 사람은 곧바로 방 코드 기억 경고 모달을 띄워 1단계로 안내
@@ -1607,10 +1772,44 @@ export default function HomePage() {
           </div>
         )}
 
+        {/* Google 계정 연결 유도 배너 (홈 화면에서 아직 Google 미연결 시 1줄 안내) */}
+        {showGoogleLinkBanner && !googleUser && uiState === 'VIEW_HOME' && activeRoomCode && activeRoomCode !== '777777' && (
+          <div className="w-full max-w-sm sm:max-w-md mx-auto mb-3 px-3.5 py-2.5 rounded-xl bg-[#FAF5EC] border border-[#E8DFC8] shadow-sm flex items-center justify-between gap-2.5 text-xs text-stone-700 z-10 transition-all">
+            <div className="flex items-center gap-2 flex-1 min-w-0">
+              <span className="text-base flex-shrink-0">🔐</span>
+              <span className="truncate text-[12px] sm:text-[13px] font-sans-ui text-stone-700">
+                Google 연결로 일기장을 안전하게 보호하세요
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 flex-shrink-0">
+              <button
+                onClick={handleLinkGoogleAccount}
+                disabled={isGoogleAuthBusy}
+                className="px-2.5 py-1 rounded-md bg-[#6B1724] hover:bg-[#831F2E] text-white text-[11px] font-medium transition-colors shadow-xs active:scale-95 disabled:opacity-50"
+              >
+                {isGoogleAuthBusy ? '연결 중...' : 'Google 연결'}
+              </button>
+              <button
+                onClick={handleDismissGoogleBanner}
+                className="p-1 text-stone-400 hover:text-stone-600 transition-colors text-[13px]"
+                aria-label="닫기"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+        )}
+
         <AnimatePresence mode="wait">
           {/* 0. VIEW_ONBOARDING: 방 생성(6자리 코드 발급) 및 1:1 초대코드 매칭 */}
           {uiState === 'VIEW_ONBOARDING' && (
-            <OnboardingView key="view-onboarding" onMatched={handleMatched} />
+            <OnboardingView
+              key="view-onboarding"
+              onMatched={handleMatched}
+              googleEmail={googleUser?.email ?? null}
+              isGoogleLoading={isGoogleAuthBusy}
+              onGoogleLogin={handleGoogleOnboardingLogin}
+            />
           )}
 
           {/* 1. VIEW_HOME: 우리가 온기로 이어진 지 N일 차 커플 메인 홈 화면 */}
@@ -1850,6 +2049,10 @@ export default function HomePage() {
               onLeaveRoom={handleLeaveRoom}
               roomCode={activeRoomCode}
               userName={userName}
+              googleEmail={googleUser?.email ?? null}
+              isGoogleLinking={isGoogleAuthBusy}
+              onLinkGoogle={handleLinkGoogleAccount}
+              onSignOutGoogle={handleSignOutGoogle}
               extraSection={activeRoomCode ? (
                 <>
                   <DailyQuestionSettings

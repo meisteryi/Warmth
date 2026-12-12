@@ -38,6 +38,11 @@ interface SettingsViewProps {
   onLeaveRoom?: () => void;
   roomCode: string;
   userName: string;
+  /** Google 계정 연결 상태 및 핸들러 (Phase 1 무중단 보안 전환) */
+  googleEmail?: string | null;
+  isGoogleLinking?: boolean;
+  onLinkGoogle?: () => void;
+  onSignOutGoogle?: () => void;
   /** 알림·볼륨 카드 아래에 붙는 추가 설정 영역 (오늘의 질문 설정) */
   extraSection?: React.ReactNode;
 }
@@ -67,6 +72,10 @@ export default function SettingsView({
   onLeaveRoom,
   roomCode,
   userName,
+  googleEmail,
+  isGoogleLinking,
+  onLinkGoogle,
+  onSignOutGoogle,
   extraSection,
 }: SettingsViewProps) {
   const { language, setLanguage, t } = useLanguage();
@@ -216,6 +225,61 @@ export default function SettingsView({
               <span>{copiedCode ? t('menu.copied') : t('menu.copy')}</span>
             </button>
           </div>
+
+          {/* Google 계정 연결 (보안 · 자동 재연결) */}
+          {(onLinkGoogle || googleEmail) && (
+            <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 text-sm font-semibold text-stone-800">
+                  <ShieldCheck
+                    className={`w-4 h-4 shrink-0 ${googleEmail ? 'text-emerald-600' : 'text-[#6B1724]'}`}
+                  />
+                  <span>{language === 'en' ? 'Google Account' : 'Google 계정 연결'}</span>
+                  {googleEmail && (
+                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-200">
+                      {language === 'en' ? 'Linked' : '연결됨'}
+                    </span>
+                  )}
+                </div>
+                <div className="text-[11px] text-stone-500 truncate mt-0.5">
+                  {googleEmail
+                    ? googleEmail
+                    : language === 'en'
+                      ? 'Protect your diary & reconnect automatically'
+                      : '보안 보호 · 브라우저 초기화 시 자동 재연결'}
+                </div>
+              </div>
+              {googleEmail ? (
+                onSignOutGoogle && (
+                  <button
+                    type="button"
+                    onClick={onSignOutGoogle}
+                    disabled={isGoogleLinking}
+                    className="px-2.5 py-1.5 rounded-xl bg-stone-100 hover:bg-stone-200/80 border border-stone-200 text-xs font-medium text-stone-600 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+                  >
+                    {language === 'en' ? 'Sign out' : '로그아웃'}
+                  </button>
+                )
+              ) : (
+                onLinkGoogle && (
+                  <button
+                    type="button"
+                    onClick={onLinkGoogle}
+                    disabled={isGoogleLinking}
+                    className="px-3 py-1.5 rounded-xl bg-[#6B1724] hover:bg-[#831F2E] text-white text-xs font-semibold transition-colors cursor-pointer shrink-0 shadow-xs active:scale-95 disabled:opacity-50"
+                  >
+                    {isGoogleLinking
+                      ? language === 'en'
+                        ? 'Connecting...'
+                        : '연결 중...'
+                      : language === 'en'
+                        ? 'Link Google'
+                        : 'Google 연결'}
+                  </button>
+                )
+              )}
+            </div>
+          )}
         </div>
 
         {/* 2~5. 알림, 효과음 볼륨, 언어, 유리병 기본 */}

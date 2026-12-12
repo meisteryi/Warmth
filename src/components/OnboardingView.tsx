@@ -25,9 +25,17 @@ const PENDING_ROOM_KEY = 'warmth_pending_created_room';
 
 interface OnboardingViewProps {
   onMatched: (roomCode: string, myName: string, partnerName: string, role?: 'CREATOR' | 'PARTNER') => void;
+  googleEmail?: string | null;
+  isGoogleLoading?: boolean;
+  onGoogleLogin?: () => Promise<void> | void;
 }
 
-export default function OnboardingView({ onMatched }: OnboardingViewProps) {
+export default function OnboardingView({
+  onMatched,
+  googleEmail,
+  isGoogleLoading = false,
+  onGoogleLogin,
+}: OnboardingViewProps) {
   const { language, setLanguage, t } = useLanguage();
   const [activeTab, setActiveTab] = useState<'CREATE' | 'JOIN'>('CREATE');
   const [myName, setMyName] = useState('');
@@ -508,6 +516,45 @@ export default function OnboardingView({ onMatched }: OnboardingViewProps) {
           </form>
         )}
 
+
+        {/* Google 계정으로 기존 일기장 바로 이어하기 / 사전 연결 */}
+        {onGoogleLogin && (
+          <div className="mt-5 pt-4 border-t border-[#E8DFC8]/90 space-y-2">
+            <div className="text-center text-[11px] text-stone-500 font-sans-ui">
+              {googleEmail
+                ? `✅ Google 로그인됨 (${googleEmail})`
+                : language === 'en'
+                ? 'Already linked your Google account? Reconnect in one tap.'
+                : '이미 Google 계정을 연결하셨다면 방 코드 없이 바로 이어할 수 있어요'}
+            </div>
+            <button
+              type="button"
+              disabled={isGoogleLoading}
+              onClick={() => void onGoogleLogin()}
+              className="w-full py-3 rounded-xl bg-white hover:bg-stone-50 active:scale-[0.99] border border-stone-300 text-stone-800 font-sans-ui font-semibold text-xs sm:text-sm shadow-2xs transition-all flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+            >
+              {isGoogleLoading ? (
+                <Loader2 className="w-4 h-4 animate-spin text-[#6B1724]" />
+              ) : (
+                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.55-.2-2.27H12v4.3h6.44a5.5 5.5 0 0 1-2.39 3.61v3h3.87c2.26-2.08 3.57-5.15 3.57-8.64z" />
+                  <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.87-3c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.1A12 12 0 0 0 12 24z" />
+                  <path fill="#FBBC05" d="M5.28 14.29A7.2 7.2 0 0 1 4.9 12c0-.79.14-1.56.38-2.29v-3.1H1.28A12 12 0 0 0 0 12c0 1.94.46 3.77 1.28 5.39l4-3.1z" />
+                  <path fill="#EA4335" d="M12 4.75c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.61l4 3.1C6.23 6.86 8.88 4.75 12 4.75z" />
+                </svg>
+              )}
+              <span>
+                {googleEmail
+                  ? language === 'en'
+                    ? 'Find My Diary with Google'
+                    : '연결된 Google 계정으로 내 일기장 찾기'
+                  : language === 'en'
+                  ? 'Continue with Google'
+                  : 'Google 계정으로 이어하기'}
+              </span>
+            </button>
+          </div>
+        )}
 
         {/* iOS Safari 7일 미접속 초기화 방지 안내 & 홈 화면 추가 팁 */}
         <div className="mt-4 p-3.5 sm:p-4 rounded-2xl bg-[#F4EFE6]/90 border border-[#E3D7C5] text-stone-700 shadow-2xs">

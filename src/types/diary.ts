@@ -428,6 +428,8 @@ export interface RoomData {
       role: 'CREATOR' | 'PARTNER';
       pushSubscription?: string;
       birthDate?: string; // YYYY-MM-DD
+      authUid?: string; // 연결된 Google/Firebase Auth UID
+      authEmail?: string; // 연결된 Google 이메일 (표시용)
     };
   };
   roomSalt?: string;
