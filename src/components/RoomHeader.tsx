@@ -1,13 +1,11 @@
 'use client';
 
-import React, { useState } from 'react';
+import React from 'react';
 import { UIState } from '@/types/diary';
 import {
   BookOpen,
   Settings,
   Heart,
-  Check,
-  Copy,
   Star,
 } from 'lucide-react';
 import { useLanguage } from '@/lib/i18n';
@@ -36,20 +34,10 @@ export default function RoomHeader({
   onGoHome,
   onOpenMemoryJar,
   onOpenSettings,
-  roomCode,
   userName,
   partnerName,
 }: RoomHeaderProps) {
   const { language, t } = useLanguage();
-  const [copiedCode, setCopiedCode] = useState(false);
-
-  const handleCopyCode = async () => {
-    try {
-      await navigator.clipboard.writeText(roomCode);
-      setCopiedCode(true);
-      setTimeout(() => setCopiedCode(false), 2000);
-    } catch {}
-  };
 
   const isMatched = currentState !== 'VIEW_ONBOARDING';
 
@@ -72,24 +60,6 @@ export default function RoomHeader({
               </span>
               {language === 'ko' && (
                 <span className="text-xs font-serif-warm text-stone-400 hidden sm:inline whitespace-nowrap">· Warmth</span>
-              )}
-              {isMatched && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleCopyCode();
-                  }}
-                  title={t('menu.copy')}
-                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-100/90 hover:bg-amber-200/80 text-amber-950 text-[11px] sm:text-xs font-mono font-bold border border-amber-300/60 transition-colors cursor-pointer active:scale-95 shrink-0 whitespace-nowrap"
-                >
-                  <span>#{roomCode}</span>
-                  {copiedCode ? (
-                    <Check className="w-3 h-3 text-emerald-600" />
-                  ) : (
-                    <Copy className="w-3 h-3 text-amber-800/70" />
-                  )}
-                </button>
               )}
             </div>
             <div className="flex items-center gap-1.5 text-[11px] sm:text-xs font-sans-ui leading-tight mt-0.5 shrink-0">

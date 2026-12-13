@@ -11,6 +11,7 @@ import {
   Volume1,
   VolumeX,
   User,
+  Pencil,
   Globe,
   ShieldAlert,
   ShieldCheck,
@@ -199,10 +200,7 @@ export default function SettingsView({
                 <User className="w-4 h-4 text-[#6B1724]" />
                 <span className="font-semibold text-stone-800">{t('menu.profile')}</span>
               </span>
-              <span className="text-xs text-stone-500 flex items-center gap-1.5">
-                <span className="font-medium text-stone-700 max-w-[140px] truncate">{userName}</span>
-                <span className="text-stone-400">✏️</span>
-              </span>
+              <Pencil className="w-4 h-4 text-stone-400 shrink-0" />
             </button>
           )}
 
@@ -322,25 +320,38 @@ export default function SettingsView({
                 {Math.round(volume * 100)}%
               </span>
             </div>
-            <input
-              type="range"
-              min="0"
-              max="1"
-              step="0.05"
-              value={volume}
-              onChange={(e) => {
-                const val = parseFloat(e.target.value);
-                setVolume(val);
-                soundEngine.setVolume(val);
-              }}
-              onMouseUp={() => {
-                soundEngine.playTileSlideSound();
-              }}
-              onTouchEnd={() => {
-                soundEngine.playTileSlideSound();
-              }}
-              className="w-full h-1.5 bg-stone-200 rounded-lg appearance-none cursor-pointer accent-[#6B1724]"
-            />
+            <div className="relative h-6 flex items-center select-none">
+              <div className="w-full h-2.5 rounded-full bg-[#ECE5D8] overflow-hidden shadow-inner">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-[#8E2434] to-[#6B1724] transition-[width] duration-75"
+                  style={{ width: `${Math.round(volume * 100)}%` }}
+                />
+              </div>
+              <div
+                className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-4.5 h-4.5 rounded-full bg-white border-2 border-[#6B1724] shadow-sm transition-[left] duration-75"
+                style={{ left: `${Math.round(volume * 100)}%` }}
+              />
+              <input
+                type="range"
+                min="0"
+                max="1"
+                step="0.05"
+                value={volume}
+                aria-label={t('menu.volume')}
+                onChange={(e) => {
+                  const val = parseFloat(e.target.value);
+                  setVolume(val);
+                  soundEngine.setVolume(val);
+                }}
+                onMouseUp={() => {
+                  soundEngine.playTileSlideSound();
+                }}
+                onTouchEnd={() => {
+                  soundEngine.playTileSlideSound();
+                }}
+                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+              />
+            </div>
           </div>
 
           {/* 한국어 / 영어 언어 전환 */}
