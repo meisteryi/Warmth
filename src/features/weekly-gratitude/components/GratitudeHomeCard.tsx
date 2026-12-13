@@ -103,22 +103,22 @@ export default function GratitudeHomeCard(p: GratitudeHomeCardProps) {
     <section
       data-testid="gratitude-card"
       aria-label={c.featureName}
-      className="w-full max-w-xl mx-auto mt-4 rounded-[26px] border border-[#E3DCC9] bg-[#FDFBF5] paper-texture shadow-[0_4px_18px_-10px_rgba(60,70,40,0.35)] px-5 pt-4 pb-4"
+      className="rounded-3xl p-4 sm:p-5 bg-white border border-[#E8DFD3] shadow-sm paper-texture space-y-3"
     >
-      <header className="flex items-center justify-between gap-2 pb-3 border-b border-dashed border-[#DCD3BD]">
-        <h3 className="flex items-center gap-2 font-serif-warm text-[15px] text-stone-800">
-          <span className="w-7 h-7 rounded-lg bg-[#EEF3EA] border border-[#C9D8C2] inline-flex items-center justify-center">
-            <Clover className="w-4 h-4" style={{ color: SAGE }} />
-          </span>
-          {c.featureName}
-        </h3>
+      <header className="flex items-center justify-between gap-2 border-b border-[#E8DFD3]/70 pb-2.5">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="w-7 h-7 rounded-lg bg-[#EEF3EA] border border-[#C9D8C2] flex items-center justify-center shrink-0">
+            <Clover className="w-3.5 h-3.5" style={{ color: SAGE }} />
+          </div>
+          <h3 className="font-serif-warm font-bold text-stone-900 text-sm sm:text-base truncate">{c.featureName}</h3>
+        </div>
         {!isLocked && week && (
-          <span className="text-[11.5px] font-sans-ui text-stone-500" data-testid="gratitude-week-label">
+          <span className="text-[11px] font-sans-ui text-stone-500 whitespace-nowrap shrink-0" data-testid="gratitude-week-label">
             {formatWeekTitle(week.weekKey, lang)} · {formatWeekRange(week.weekKey)}
           </span>
         )}
         {isLocked && (
-          <span className="inline-flex items-center gap-1 text-[11px] font-sans-ui text-stone-500 bg-[#F4EFE4] border border-[#E3DAC6] px-2 py-0.5 rounded-full">
+          <span className="inline-flex items-center gap-1 text-[11px] font-sans-ui text-stone-500 bg-[#F4EFE4] border border-[#E3DAC6] px-2 py-0.5 rounded-full whitespace-nowrap shrink-0">
             <Lock className="w-3 h-3 text-stone-400" />
             {lang === 'en' ? 'Sun 8 AM' : '일요일 오전 8시'}
           </span>
