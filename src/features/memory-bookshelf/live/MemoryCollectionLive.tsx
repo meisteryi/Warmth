@@ -67,9 +67,12 @@ function useClock(ms = 60000) {
 
 /** 개인 설정: 로컬 즉시 + 방 문서에 가끔 (기기 변경 대비) */
 function usePrefs(roomCode: string, uid: string, roomData: RoomData | null | undefined) {
-  const [prefs, setPrefs] = useState<BookshelfPrefs>(() => (uid ? loadLocalPrefs(roomCode, uid) : emptyPrefs()));
   const remoteRaw = (roomData?.memberInfo?.[uid] as { bookshelf?: unknown } | undefined)?.bookshelf;
-  const merged = useRef(false);
+  const [prefs, setPrefs] = useState<BookshelfPrefs>(() => {
+    const local = uid ? loadLocalPrefs(roomCode, uid) : emptyPrefs();
+    return remoteRaw !== undefined ? mergePrefs(local, remoteRaw) : local;
+  });
+  const merged = useRef(remoteRaw !== undefined);
   useEffect(() => {
     if (merged.current || !uid || remoteRaw === undefined) return;
     merged.current = true;
@@ -236,14 +239,18 @@ export default function MemoryCollectionLive({ roomCode, roomData, userName, par
     [update]
   );
 
-  const jar = renderJar({
-    // 마지막으로 고른 왁스 · 구슬 (없으면 설정의 기본값)
-    initialItemStyle: prefs.mode === 'marble' || prefs.mode === 'wax' ? prefs.mode : undefined,
-    onItemStyleChange: (s) => setMode(s),
-    bookshelfOption: MEMORY_BOOKSHELF_ENABLED && !crashed ? { label: lang === 'ko' ? '책장' : 'Books', onSelect: () => setMode('bookshelf') } : undefined,
-  });
-
-  if (mode !== 'bookshelf') return <>{jar}</>;
+  if (mode !== 'bookshelf') {
+    return (
+      <>
+        {renderJar({
+          // 마지막으로 고른 왁스 · 구슬 (없으면 설정의 기본값)
+          initialItemStyle: prefs.mode === 'marble' || prefs.mode === 'wax' ? prefs.mode : undefined,
+          onItemStyleChange: (s) => setMode(s),
+          bookshelfOption: MEMORY_BOOKSHELF_ENABLED && !crashed ? { label: lang === 'ko' ? '책장' : 'Books', onSelect: () => setMode('bookshelf') } : undefined,
+        })}
+      </>
+    );
+  }
   return (
     <FeatureBoundary name="MemoryBookshelf" fallback={<CrashToJar onCrash={() => setCrashed(true)} />}>
       <LiveBookshelf

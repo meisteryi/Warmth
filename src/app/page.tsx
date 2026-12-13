@@ -31,7 +31,7 @@ const MemoryCollectionLive = dynamic(() => import('@/features/memory-bookshelf/l
   loading: () => (
     <div className="w-full h-[calc(100vh-4.5rem)] flex flex-col items-center justify-center gap-3 bg-[#FBF9F5] text-stone-500">
       <div className="w-8 h-8 border-2 border-[#6B1724] border-t-transparent rounded-full animate-spin" />
-      <span className="text-xs font-serif-warm font-medium">3D 온기 유리병 불러오는 중...</span>
+      <span className="text-xs font-serif-warm font-medium">추억 공간을 준비하는 중...</span>
     </div>
   ),
 });

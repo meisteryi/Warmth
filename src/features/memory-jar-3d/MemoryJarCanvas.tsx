@@ -195,6 +195,7 @@ export const MemoryJarCanvas = forwardRef<MemoryJarCanvasHandle, MemoryJarCanvas
     const [orbPhotoIdx, setOrbPhotoIdx] = useState<{ index: number; count: number }>({ index: 0, count: 0 });
     const [orbCardTop, setOrbCardTop] = useState(0);
     const [orbCount, setOrbCount] = useState(0);
+    const [isFirstFrameRendered, setIsFirstFrameRendered] = useState(false);
     const pendingBirthRef = useRef<string | null>(null);
     const pendingBirthAtRef = useRef(0);
     const skipNextRef = useRef(false);
@@ -710,7 +711,10 @@ export const MemoryJarCanvas = forwardRef<MemoryJarCanvasHandle, MemoryJarCanvas
           if (sceneManager) {
             sceneManager.update(currentTime);
             renderer?.render(sceneManager.scene, sceneManager.camera);
-            if (perf.firstFrameMs === null) perf.firstFrameMs = performance.now() - perf.mountedAt;
+            if (perf.firstFrameMs === null) {
+              perf.firstFrameMs = performance.now() - perf.mountedAt;
+              setIsFirstFrameRendered(true);
+            }
           }
         };
 
@@ -1030,7 +1034,23 @@ export const MemoryJarCanvas = forwardRef<MemoryJarCanvasHandle, MemoryJarCanvas
             }}
           />
         ) : (
-          <canvas ref={canvasRef} className="w-full h-full block" />
+          <>
+            <canvas ref={canvasRef} className="w-full h-full block" />
+            <div
+              aria-hidden={isFirstFrameRendered}
+              data-testid="jar-3d-loading"
+              className={`absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-gradient-to-b from-[#F8F5EE] via-[#F3EDE2] to-[#EBE2D4] text-stone-600 transition-opacity duration-300 ${
+                isFirstFrameRendered ? 'opacity-0 pointer-events-none' : 'opacity-100'
+              }`}
+            >
+              <div className="w-8 h-8 border-2 border-[#6B1724] border-t-transparent rounded-full animate-spin" />
+              <span className="text-xs font-serif-warm font-medium">
+                {options.itemStyle === 'marble'
+                  ? '3D 기억구슬을 준비하는 중...'
+                  : '3D 유리병을 준비하는 중...'}
+              </span>
+            </div>
+          </>
         )}
 
         {/* 상단 우측 햇살 조명 인디케이터 배지 */}

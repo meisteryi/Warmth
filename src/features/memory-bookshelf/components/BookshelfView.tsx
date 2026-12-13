@@ -818,19 +818,20 @@ export default function BookshelfView(p: BookshelfViewProps) {
         </div>
       )}
 
-      {/* 3D 첫 화면 전: 같은 색의 책장 윤곽을 먼저 (스피너 대신) → 첫 프레임이 그려지면 걷힌다 */}
+      {/* 3D 에셋 첫 프레임 준비 전까지 깔끔한 로딩 화면 유지 → 첫 프레임이 그려지면 부드럽게 걷힌다 */}
       {!failed && (
         <div
-          aria-hidden
+          aria-hidden={shown}
           data-testid="bookshelf-placeholder"
-          className={`absolute inset-0 pointer-events-none transition-opacity duration-500 ${shown ? 'opacity-0' : 'opacity-100'}`}
-          style={{
-            background:
-              'linear-gradient(90deg, #4a2f1d 0, #5c3a24 4.5%, transparent 4.5%, transparent 95.5%, #5c3a24 95.5%, #4a2f1d 100%),' +
-              'repeating-linear-gradient(180deg, transparent 0, transparent calc(25% - 14px), #6b4429 calc(25% - 14px), #5c3a24 calc(25% - 4px), #2a1a10 25%),' +
-              'radial-gradient(120% 80% at 50% 35%, #4a3120 0%, #3a2516 55%, #24170e 100%)',
-          }}
-        />
+          className={`absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-gradient-to-b from-[#F8F5EE] via-[#F3EDE2] to-[#EBE2D4] text-stone-600 transition-opacity duration-300 ${
+            shown ? 'opacity-0 pointer-events-none' : 'opacity-100'
+          }`}
+        >
+          <div className="w-8 h-8 border-2 border-[#6B1724] border-t-transparent rounded-full animate-spin" />
+          <span className="text-xs font-serif-warm font-medium">
+            {lang === 'ko' ? '3D 책장을 준비하는 중...' : 'Preparing 3D bookshelf…'}
+          </span>
+        </div>
       )}
 
       {/* 안내 */}
