@@ -273,6 +273,8 @@ export default function HomePage() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isMounted, setIsMounted] = useState(false);
   const [isAuthReady, setIsAuthReady] = useState(false);
+  const [isInitialSyncReady, setIsInitialSyncReady] = useState(false);
+  const [isSplashMinElapsed, setIsSplashMinElapsed] = useState(false);
   const [showSplash, setShowSplash] = useState(true);
   const [googleUser, setGoogleUser] = useState<User | null>(null);
   const [isGoogleAuthBusy, setIsGoogleAuthBusy] = useState(false);
@@ -358,7 +360,7 @@ export default function HomePage() {
     isLastLeaverWarningOpen,
   ]);
 
-  // 앱 진입 시 스플래시 화면: 최소 900ms 유지 + 저장된 Google/Firebase 세션 복원 대기 (최대 2.2초 상한)
+  // 앱 진입 시 스플래시 화면: 최소 900ms 유지 + Google/Firebase 세션 복원 + 초기 방/일기 서버 연결 완료 대기 (최대 4.5초 안전 상한)
   useEffect(() => {
     let active = true;
     queueMicrotask(() => setIsMounted(true));
@@ -369,12 +371,26 @@ export default function HomePage() {
       }
     });
     Promise.all([minSplash, authRestore]).finally(() => {
-      if (active) setShowSplash(false);
+      if (active) setIsSplashMinElapsed(true);
     });
+    // 오프라인/극저속 네트워크에서도 스플래시가 멈추지 않도록 최대 4.5초 후 강제 해제
+    const maxSplashTimer = setTimeout(() => {
+      if (active) setShowSplash(false);
+    }, 4500);
     return () => {
       active = false;
+      clearTimeout(maxSplashTimer);
     };
   }, []);
+
+  // 최소 스플래시 시간 경과 + 초기 서버 연결(방·일기 동기화) 완료 시 스플래시 페이드아웃
+  useEffect(() => {
+    if (!isSplashMinElapsed || !isInitialSyncReady) return;
+    const settleTimer = setTimeout(() => {
+      setShowSplash(false);
+    }, 150);
+    return () => clearTimeout(settleTimer);
+  }, [isSplashMinElapsed, isInitialSyncReady]);
 
   // 매일 새벽 04:00 리셋 타이머 (1초 간격 갱신)
   const [countdown, setCountdown] = useState<ResetCountdownInfo>(() => getTimeUntilNextReset());
@@ -695,14 +711,22 @@ export default function HomePage() {
             }
           } catch (err) {
             console.warn('Auto-reconnect failed:', err);
+          } finally {
+            setIsInitialSyncReady(true);
           }
         })();
       } else {
-        void ensureFirebaseAuth().finally(() => setIsAuthReady(true));
+        void ensureFirebaseAuth().finally(() => {
+          setIsAuthReady(true);
+          setIsInitialSyncReady(true);
+        });
       }
     } catch (e) {
       console.warn('Failed to load session:', e);
-      queueMicrotask(() => setIsAuthReady(true));
+      queueMicrotask(() => {
+        setIsAuthReady(true);
+        setIsInitialSyncReady(true);
+      });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
