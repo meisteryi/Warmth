@@ -6,12 +6,15 @@
  *  - 아직 개봉하지 않은 상대 편지 → sealed: 감정 · 제목 · 사진을 구슬에 쓰지 않는다
  *    (사진 URL 자체를 레코드에 넣지 않으므로 GPU 텍스처 · HTML · 접근성 트리 · 로그에 들어갈 경로가 없다)
  */
+import { normalizeEmotions, type EmotionStyle, type EmotionWeight } from '../emotional-memories/emotions';
 import { moodFromStamp, type OrbMood } from './palette';
 
 export interface OrbRecord {
   /** 안정적인 원본 기록 ID (diaryId) — 무늬 seed · 중복 방지 키 */
   id: string;
   mood: OrbMood;
+  emotions?: EmotionWeight[];
+  emotionStyle?: EmotionStyle;
   sealed: boolean;
   createdAt: string;
   /** YYYY.MM.DD */
@@ -34,6 +37,8 @@ export interface PieceLike {
   authorName: string;
   photoUrl?: string;
   sealed?: boolean;
+  emotions?: EmotionWeight[];
+  emotionStyle?: EmotionStyle;
   diary?: { stamp?: { id?: string; symbol?: string } | null; createdAt?: string; photos?: string[]; isWaxBroken?: boolean };
 }
 
@@ -49,6 +54,8 @@ export function orbRecordFromPiece(p: PieceLike): OrbRecord {
     id: p.diaryId || p.id,
     mood: sealed ? 'sealed' : moodFromStamp(p.diary?.stamp ?? null),
     sealed,
+    emotions: sealed ? undefined : normalizeEmotions(p.emotions) ?? undefined,
+    emotionStyle: sealed ? undefined : p.emotionStyle,
     createdAt: p.diary?.createdAt || '',
     dateLabel: p.date,
     title: sealed ? '' : p.title,

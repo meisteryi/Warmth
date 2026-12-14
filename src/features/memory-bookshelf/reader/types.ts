@@ -4,6 +4,7 @@
  * 흐름: 원본 기록 → (content.ts: 봉인 경계) → ReaderRecord[] → (paginate.ts: 순수 조판) → ReaderPage[] → (render/pageRender.ts: 그리기)
  * 조판 단계는 글자 폭 측정 함수만 받으므로 브라우저 없이도 검증할 수 있다.
  */
+import type { HighlightColor } from '../../emotional-memories/highlights';
 import type { BookKind } from '../types';
 
 export type AuthorKey = 'me' | 'partner';
@@ -22,7 +23,7 @@ export type ContentBlock =
   | { t: 'header'; date: string; title: string | null; author: AuthorKey | null; authorName: string | null; stamp?: string | null }
   | { t: 'question'; text: string }
   | { t: 'section'; author: AuthorKey; label: string }
-  | { t: 'para'; text: string; author?: AuthorKey }
+  | { t: 'para'; text: string; author?: AuthorKey; highlights?: TextHighlight[] }
   | { t: 'item'; text: string; author: AuthorKey }
   | { t: 'photos'; photos: ReaderPhoto[] }
   | { t: 'link'; url: string }
@@ -86,7 +87,14 @@ export type FontRole =
 
 export type InkTone = 'ink' | 'muted' | 'accent' | 'me' | 'partner' | 'faint' | 'link';
 
+export interface TextHighlight {
+  start: number;
+  end: number;
+  color: HighlightColor;
+}
+
 export interface TextItem {
+  highlights?: TextHighlight[];
   t: 'text';
   x: number;
   /** 글줄 맨 위 (렌더러는 y + 줄높이·기준선 비율로 그린다) */

@@ -16,6 +16,7 @@
 export const ORB_VERTEX = /* glsl */ `
 #ifdef HERO
 uniform vec4 uSeedH;
+uniform vec4 uEmotionH;
 uniform vec3 uColAH;
 uniform vec3 uColBH;
 uniform vec3 uColCH;
@@ -24,6 +25,7 @@ uniform vec4 uStateH;
 uniform vec4 uPhotoRectH;
 #else
 attribute vec4 aSeed;
+attribute vec4 aEmotion;
 attribute vec3 aColA;
 attribute vec3 aColB;
 attribute vec3 aColC;
@@ -42,6 +44,7 @@ flat varying vec3 vR0;
 flat varying vec3 vR1;
 flat varying vec3 vR2;
 flat varying vec4 vSeed;
+flat varying vec4 vEmotion;
 flat varying vec3 vColA;
 flat varying vec3 vColB;
 flat varying vec3 vColC;
@@ -63,8 +66,10 @@ void main() {
   vR1 = m[1].xyz / max(length(m[1].xyz), 1e-6);
   vR2 = m[2].xyz / max(length(m[2].xyz), 1e-6);
 #ifdef HERO
+  vEmotion = uEmotionH;
   vSeed = uSeedH; vColA = uColAH; vColB = uColBH; vColC = uColCH; vParams = uParamsH; vState = uStateH; vPhoto = uPhotoRectH;
 #else
+  vEmotion = aEmotion;
   vSeed = aSeed; vColA = aColA; vColB = aColB; vColC = aColC; vParams = aParams; vState = aState; vPhoto = aPhoto;
 #endif
   float dist = max(length(cameraPosition - vCenter), 0.01);
@@ -80,6 +85,20 @@ void main() {
 `;
 
 export const ORB_FRAGMENT = /* glsl */ `
+uniform vec3 uEmotionPalette[16];
+
+vec3 emotionColor(float coordinate, vec4 channels, vec4 cumulative) {
+  int selected = coordinate < cumulative.x ? 0 : coordinate < cumulative.y ? 1 : coordinate < cumulative.z ? 2 : 3;
+  vec3 color = uEmotionPalette[int(floor(channels[selected]))];
+  if (selected < 3 && cumulative[selected + 1] - cumulative[selected] > 0.001) {
+    float upper = cumulative[selected];
+    float width = min(0.024, fract(channels[selected]) * 0.3);
+    vec3 nextColor = uEmotionPalette[int(floor(channels[selected + 1]))];
+    color = mix(color, nextColor, smoothstep(upper - width, upper, coordinate));
+  }
+  return color;
+}
+
 precision highp float;
 precision highp sampler3D;
 
@@ -136,6 +155,7 @@ flat varying vec3 vR0;
 flat varying vec3 vR1;
 flat varying vec3 vR2;
 flat varying vec4 vSeed;
+flat varying vec4 vEmotion;
 flat varying vec3 vColA;
 flat varying vec3 vColB;
 flat varying vec3 vColC;
@@ -312,6 +332,12 @@ void main() {
   if (uPhotoMode < 0.5) photoDone = photoDone || uPhotoReveal >= 0.999; // A: 뒷벽으로 옮겨 감
 #endif
 
+  float emotionMode = floor(vEmotion.x / 32.0);
+  vec4 channels = vec4(mod(vEmotion.x, 32.0), vEmotion.yzw);
+  vec4 cumulative = fract(channels);
+  cumulative.y += cumulative.x;
+  cumulative.z += cumulative.y;
+  cumulative.w += cumulative.z;
   vec3 acc = vec3(0.0);
   float T = 1.0;
   float bI = dot(lp, lrd);
@@ -380,6 +406,21 @@ void main() {
               + nebCol * (uNebula * wNeb * nebula * coreGain * 4.2)
               + ribCol * (uRibbon * wRib * ribbon * coreGain * 4.4)
               + opalCol * (oLayer * 1.7);
+      if (emotionMode > 0.0 && !sealed) {
+        float cloudCoord = clamp(0.48 + dot(pc, e1) * 0.40 + (fbm - 0.5) * 0.48, 0.0, 0.999) * cumulative.w;
+        float ribbonCoord = clamp(0.5 + pr.x * 0.47 + 0.12 * sin(pr.y * 6.0 + ft * 0.3), 0.0, 0.999) * cumulative.w;
+        vec3 cloudColor = emotionColor(cloudCoord, channels, cumulative);
+        vec3 ribbonColor = emotionColor(ribbonCoord, channels, cumulative);
+        float cloudEnergy = dens * cloud * 2.7 + uNebula * wNeb * nebula * coreGain * 4.2;
+        float ribbonEnergy = uRibbon * wRib * ribbon * coreGain * 4.4;
+        if (emotionMode < 1.5) ribbonColor = cloudColor;
+        if (emotionMode > 1.5 && emotionMode < 2.5) {
+          cloudColor = mix(cloudColor, vec3(0.82, 0.73, 0.65), 0.6);
+          cloudEnergy *= 0.68;
+          ribbonEnergy *= 1.45;
+        }
+        em = cloudColor * cloudEnergy + ribbonColor * ribbonEnergy + opalCol * (oLayer * 1.7);
+      }
       float sig = dens * cloud * 3.3 + nebula * 1.0 + ribbon * 0.35 + oLayer * 2.3;
 
       acc += T * em * dt;

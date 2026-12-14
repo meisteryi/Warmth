@@ -75,6 +75,7 @@ export class HeroOrb {
   setLook(look: OrbLook, sealed: boolean): void {
     const u = this.uniforms;
     (u.uSeedH.value as THREE.Vector4).set(...look.seed);
+    this.setEmotionChannels(look.emotions ?? [0, 0, 0, 0]);
     (u.uColAH.value as THREE.Vector3).set(...look.colA);
     (u.uColBH.value as THREE.Vector3).set(...look.colB);
     (u.uColCH.value as THREE.Vector3).set(...look.colC);
@@ -82,6 +83,10 @@ export class HeroOrb {
     (u.uStateH.value as THREE.Vector4).set(0, 0, sealed ? 1 : 0, 0);
     const c = new THREE.Vector3(...look.colA).lerp(new THREE.Vector3(1, 0.92, 0.82), 0.45);
     (this.auraMat.uniforms.uColor.value as THREE.Vector3).copy(c);
+  }
+
+  setEmotionChannels(channels: NonNullable<OrbLook['emotions']>): void {
+    (this.uniforms.uEmotionH.value as THREE.Vector4).set(...channels);
   }
 
   setGlow(g: number): void {

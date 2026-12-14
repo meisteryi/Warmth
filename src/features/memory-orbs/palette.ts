@@ -10,6 +10,7 @@
  * 색은 스탬프에서 '렌더 시점'에 계산하고, 무늬(흐름 · 입자 · 빛의 핵 모양 · 위상)는 diaryId 로만 정한다.
  * → 스탬프가 바뀌는 일이 생겨도 색 가족만 따라 바뀌고 그 기억 고유의 무늬는 유지된다 (저장되는 구슬 데이터 없음).
  */
+import { EMOTIONS, type EmotionStyle, type EmotionWeight } from '../emotional-memories/emotions';
 import { hashString, rng } from './seed';
 
 export type OrbMood = 'sunny' | 'flutter' | 'starry' | 'rainy' | 'snowy' | 'cloudy' | 'tired' | 'none' | 'sealed';
@@ -126,7 +127,22 @@ export function hexToLinear(hex: string): RGB {
  * - seed: 내부 흐름 · 별가루 배치 오프셋 · 애니메이션 위상
  * - shape: 0 = 부드러운 성운, 0.5 = 빛의 리본, 1 = 작은 별빛 덩어리 (사이 값은 혼합)
  */
+const emotionIds = Object.keys(EMOTIONS);
+const emotionStyleCode = { nebula: 1, ribbon: 2, living: 3 };
+
+export function emotionChannels(emotions: readonly EmotionWeight[] | undefined, style: EmotionStyle = 'living'): [number, number, number, number] {
+  const channels: [number, number, number, number] = [0, 0, 0, 0];
+  if (!emotions?.length) return channels;
+  // Integer portion carries the palette index, fractional portion carries its weight.
+  emotions.forEach(({ id, weight }, index) => {
+    channels[index] = emotionIds.indexOf(id) + weight * 0.9;
+  });
+  channels[0] += emotionStyleCode[style] * 32;
+  return channels;
+}
+
 export interface OrbLook {
+  emotions?: [number, number, number, number];
   mood: OrbMood;
   seed: [number, number, number, number];
   colA: RGB; // core
