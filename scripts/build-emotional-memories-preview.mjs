@@ -1,9 +1,9 @@
-﻿import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 const root = realpathSync('.');
-const stage = join(root, '.next-emotional-preview', 'project');
+const stage = join(root, '.next-emotional-preview', process.argv.includes('--candidate') ? 'candidate' : 'project');
 const source = join(root, 'src');
 const dependencies = join(root, 'node_modules');
 mkdirSync(join(stage, 'src', 'app', 'preview', 'emotional-memories'), { recursive: true });

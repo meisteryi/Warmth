@@ -27,7 +27,7 @@ const click = async (label) => {
   assert.ok(result, label);
 };
 try {
-  await page.goto(base + '/preview/emotional-memories/');
+  await page.goto(base + '/preview/emotional-memories/?tab=diary');
   await page.waitForSelector('article');
   await page.evaluate(() => {
     const target = document.querySelector('article span[style] span').firstChild;
@@ -63,7 +63,7 @@ try {
   for (const style of ['c3', 'nebula', 'ribbon', 'living']) {
     await page.select('select[aria-label="표현 방식"]', style);
     await new Promise(r => setTimeout(r, 1300));
-    console.log(style, await page.evaluate(() => [...document.querySelectorAll('fieldset p')].map(p => p.textContent)[0]));
+    console.log(style, await page.evaluate(() => [...document.querySelectorAll('[data-orb-phase] details p')].map(p => p.textContent)[0]));
     await page.screenshot({ path: dir + '/orb-' + style + '.png' });
   }
   await click('첫 구슬 확대');
@@ -75,7 +75,7 @@ try {
     for (const style of ['c3', 'living']) {
       await page.select('select[aria-label="표현 방식"]', style);
       await new Promise(r => setTimeout(r, 1700));
-      console.log(count, style, await page.evaluate(() => document.querySelector('fieldset p')?.textContent));
+      console.log(count, style, await page.evaluate(() => document.querySelector('[data-orb-phase] details p')?.textContent));
     }
   }
 

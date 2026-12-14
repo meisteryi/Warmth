@@ -1,4 +1,4 @@
-﻿export const EMOTIONS = {
+export const EMOTIONS = {
   happiness: ['행복', '#F3CB58'], love: ['사랑', '#EE80A8'], flutter: ['설렘', '#F4AC85'],
   longing: ['그리움', '#B197DC'], sadness: ['슬픔', '#6C9BD8'], serenity: ['평온', '#8CCDB8'],
   gratitude: ['감사', '#E7BA83'], anxiety: ['불안', '#9385C6'], anger: ['화남', '#DC7777'],
@@ -9,7 +9,7 @@
 
 export type EmotionId = keyof typeof EMOTIONS;
 export type EmotionWeight = { id: EmotionId; weight: number };
-export type EmotionStyle = 'nebula' | 'ribbon' | 'living';
+export type EmotionStyle = 'nebula' | 'ribbon' | 'living' | 'before';
 export type EmotionResult = {
   schemaVersion: 1;
   status: 'completed';

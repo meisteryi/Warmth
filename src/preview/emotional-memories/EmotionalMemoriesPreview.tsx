@@ -21,7 +21,7 @@ const empty: DiaryHighlight[] = [];
 export default function EmotionalMemoriesPreview() {
   const [showHighlights, setShowHighlights] = useState(previewFeatureFlags.highlights);
   const [showOrbs, setShowOrbs] = useState(previewFeatureFlags.emotionOrbs);
-  const [tab, setTab] = useState<'diary' | 'archive' | 'orb'>('diary');
+  const [tab, setTab] = useState<'diary' | 'archive' | 'orb'>(previewFeatureFlags.emotionOrbs ? 'orb' : 'diary');
   const [viewer, setViewer] = useState('jiwoo');
   const [diaryId, setDiaryId] = useState(diaries[0].id);
   const [book, setBook] = useState(false);
@@ -41,6 +41,10 @@ export default function EmotionalMemoriesPreview() {
   const paper = PAPER_THEMES.find((entry) => entry.id === theme) ?? PAPER_THEMES[0];
   const diaryMarks = useMemo(() => highlights.filter((item) => item.diaryId === diary.id), [highlights, diary.id]);
   const visibleDiaries = diaries.filter((item) => !deleted.includes(item.id));
+
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('tab') === 'diary') setTab('diary');
+  }, []);
 
   useEffect(() => {
     function sync() {

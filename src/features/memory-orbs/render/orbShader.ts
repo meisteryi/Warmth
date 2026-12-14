@@ -86,6 +86,38 @@ void main() {
 
 export const ORB_FRAGMENT = /* glsl */ `
 uniform vec3 uEmotionPalette[16];
+uniform vec3 uEmotionBody[16];
+uniform vec3 uEmotionAccent[16];
+#ifdef EMOTION_DEBUG
+uniform int uEmotionDebug;
+#endif
+
+float fieldCoordinate(vec3 p, vec3 warp, float mode) {
+  vec3 bent = p + (warp - 0.5) * 0.83;
+  float cloud = 0.48 + dot(bent, vec3(0.35, 0.46, 0.24)) + 0.18 * sin(bent.z * 4.2 - bent.y * 2.4);
+  float silk = 0.49 + bent.y * 0.55 + 0.29 * sin(3.9 * bent.x + bent.z * 3.1);
+  float field = mode < 1.5 ? cloud : mode < 2.5 ? silk : mix(cloud, silk, 0.42) + 0.09 * sin(bent.x * 5.1 + bent.z * 4.2);
+  return 0.997 * (1.0 - abs(1.0 - mod(field, 2.0)));
+}
+
+void fieldPalette(float f, vec4 channels, vec4 marks, out vec3 body, out vec3 core, out vec3 accent) {
+  float u = f * marks.w;
+  int slot = u < marks.x ? 0 : u < marks.y ? 1 : u < marks.z ? 2 : 3;
+  int id = int(floor(channels[slot]));
+  body = uEmotionBody[id];
+  core = uEmotionPalette[id];
+  accent = uEmotionAccent[id];
+  if (slot < 3 && marks[slot + 1] - marks[slot] > 0.001) {
+    float width = min(0.052, fract(channels[slot]) * 0.42);
+    float blend = smoothstep(marks[slot] - width, marks[slot], u);
+    if (blend > 0.0) {
+      int next = int(floor(channels[slot + 1]));
+      body = mix(body, uEmotionBody[next], blend);
+      core = mix(core, uEmotionPalette[next], blend);
+      accent = mix(accent, uEmotionAccent[next], blend);
+    }
+  }
+}
 
 vec3 emotionColor(float coordinate, vec4 channels, vec4 cumulative) {
   int selected = coordinate < cumulative.x ? 0 : coordinate < cumulative.y ? 1 : coordinate < cumulative.z ? 2 : 3;
@@ -338,7 +370,26 @@ void main() {
   cumulative.y += cumulative.x;
   cumulative.z += cumulative.y;
   cumulative.w += cumulative.z;
+  bool volumetric = emotionMode > 0.0 && emotionMode < 3.5 && !sealed;
+  vec4 spatial = fract(channels);
+  spatial = mix(spatial, sqrt(spatial) * 0.47, 0.36);
+  spatial.y += spatial.x;
+  spatial.z += spatial.y;
+  spatial.w += spatial.z;
   vec3 acc = vec3(0.0);
+  vec3 glassBody = vColB;
+  vec3 glassCore = vColA;
+  vec3 exitTint = vColB;
+  if (volumetric) {
+    int primary = int(floor(channels.x));
+    glassBody = uEmotionBody[primary];
+    glassCore = uEmotionPalette[primary];
+    exitTint = glassBody;
+    starD *= 0.86;
+  }
+#ifdef EMOTION_DEBUG
+  vec3 diagnostic = vec3(0.0);
+#endif
   float T = 1.0;
   float bI = dot(lp, lrd);
   float cI = dot(lp, lp) - RIN * RIN;
@@ -355,6 +406,13 @@ void main() {
     vec3 last1 = vec3(-999.0);
     vec3 last2 = vec3(-999.0);
     float sizePx = 1.6 * uStarSize;
+    // Share regional palette lookups across two adjacent samples in tiny spheres.
+    // Density, ribbons, stars, and photos still sample every original C3 step.
+    bool smallOrb = vRpx < 19.0;
+    vec3 bodyColor = glassBody;
+    vec3 coreColor = glassCore;
+    vec3 accent = glassCore;
+    float f = 0.0;
     for (int i = 0; i < 64; i++) {
       if (i >= steps) break;
       vec3 p = lp + lrd * t;
@@ -406,26 +464,55 @@ void main() {
               + nebCol * (uNebula * wNeb * nebula * coreGain * 4.2)
               + ribCol * (uRibbon * wRib * ribbon * coreGain * 4.4)
               + opalCol * (oLayer * 1.7);
-      if (emotionMode > 0.0 && !sealed) {
+      if (emotionMode >= 3.5 && !sealed) {
         float cloudCoord = clamp(0.48 + dot(pc, e1) * 0.40 + (fbm - 0.5) * 0.48, 0.0, 0.999) * cumulative.w;
         float ribbonCoord = clamp(0.5 + pr.x * 0.47 + 0.12 * sin(pr.y * 6.0 + ft * 0.3), 0.0, 0.999) * cumulative.w;
         vec3 cloudColor = emotionColor(cloudCoord, channels, cumulative);
         vec3 ribbonColor = emotionColor(ribbonCoord, channels, cumulative);
         float cloudEnergy = dens * cloud * 2.7 + uNebula * wNeb * nebula * coreGain * 4.2;
         float ribbonEnergy = uRibbon * wRib * ribbon * coreGain * 4.4;
-        if (emotionMode < 1.5) ribbonColor = cloudColor;
-        if (emotionMode > 1.5 && emotionMode < 2.5) {
-          cloudColor = mix(cloudColor, vec3(0.82, 0.73, 0.65), 0.6);
-          cloudEnergy *= 0.68;
-          ribbonEnergy *= 1.45;
-        }
         em = cloudColor * cloudEnergy + ribbonColor * ribbonEnergy + opalCol * (oLayer * 1.7);
       }
       float sig = dens * cloud * 3.3 + nebula * 1.0 + ribbon * 0.35 + oLayer * 2.3;
 
+      if (volumetric) {
+        if (!smallOrb || (i % 2) == 0) {
+          f = fieldCoordinate(pr, w.xyz, emotionMode);
+          fieldPalette(f, channels, spatial, bodyColor, coreColor, accent);
+        }
+        exitTint = mix(exitTint, bodyColor, 0.58);
+        // Broad pigment stays visible between luminous clouds and near the inner rim.
+        float pigment = (0.36 + 0.66 * smoothstep(0.24, 0.78, fbm)) * (1.0 - smoothstep(0.49, 1.1, r));
+        pigment *= gather * (1.0 - 0.80 * clearPh);
+#ifdef HERO
+        pigment *= 1.0 - 0.58 * uPhotoReveal * (hasPh ? 1.0 : 0.12);
+#endif
+        float cloudEnergy = dens * (cloud * 1.45 + pigment * 1.22);
+        float diffuseNebula = pigment * smoothstep(0.30, 0.75, 0.7 * n.z + 0.3 * fbm);
+        float curvedSilk = exp(-(ry * ry * 11.0 + rz * rz * 5.2)) * pigment;
+        float nebEnergy = uNebula * coreGain * (nebula * 1.36 + diffuseNebula * (emotionMode < 1.5 ? 1.3 : 0.53));
+        float silkEnergy = uRibbon * coreGain * (ribbon * 1.7 + curvedSilk * (emotionMode > 1.5 && emotionMode < 2.5 ? 2.25 : 0.9));
+        vec3 body = mix(bodyColor * (0.86 + 0.22 * n.y), coreColor, smoothstep(0.25, 0.83, fbm));
+        em = body * cloudEnergy + coreColor * nebEnergy + mix(coreColor, accent, 0.42) * silkEnergy
+           + mix(opalCol, accent, 0.36) * (oLayer * 1.5);
+        sig = cloudEnergy * 0.94 + nebEnergy * 0.30 + silkEnergy * 0.23 + oLayer * 2.3;
+#ifdef EMOTION_DEBUG
+        if (uEmotionDebug == 1) diagnostic += bodyColor * dt;
+        if (uEmotionDebug == 2) diagnostic += coreColor * smoothstep(0.3, 0.6, f) * dt;
+        if (uEmotionDebug == 3) diagnostic += vec3(sig) * dt;
+        if (uEmotionDebug == 4) diagnostic += coreColor * nebEnergy * dt;
+        if (uEmotionDebug == 5) diagnostic += accent * silkEnergy * dt;
+#endif
+      }
+#ifdef EMOTION_DEBUG
+      if (uEmotionDebug == 6) diagnostic += T * em * dt;
+#endif
       acc += T * em * dt;
       T *= exp(-sig * dt);
 
+#ifdef EMOTION_DEBUG
+      vec3 beforeStars = acc;
+#endif
       if (starD > 0.0 && gather > 0.01) {
         acc += T * starCell(p, lp, lrd, 4.6, starD, sizePx, 0.0, wClu, ft, last1) * coreGain * 0.9 * gather;
         // 두 번째(더 깊고 고운) 별가루 층은 화면에서 커질수록 서서히 — 병에서 꺼낼 때 갑자기 생기지 않게
@@ -433,6 +520,9 @@ void main() {
           acc += T * starCell(p, lp, lrd, 8.5, starD * 0.8, sizePx * 0.7, 1.0, wClu, ft, last2) * coreGain * 0.6 * smoothstep(9.0, 16.0, vSteps) * uStarLayers;
         }
       }
+#ifdef EMOTION_DEBUG
+      if (uEmotionDebug == 9) diagnostic += acc - beforeStars;
+#endif
       if (!photoDone && t >= tP) {
         photoDone = true;
         vec3 hit = lp + prd * tP;
@@ -467,14 +557,17 @@ void main() {
 #ifdef HERO
         tintK = mix(0.34, 0.06, uPhotoReveal);
 #endif
-        ph = mix(ph, ph * (vColA * 0.55 + 0.6), tintK);
+        ph = mix(ph, ph * (glassCore * 0.55 + 0.6), tintK);
         float edge = smoothstep(-0.45, 0.0, sd);
-        ph = mix(ph, ph * (vColB * 0.6 + 0.55), 0.22 * edge);
+        ph = mix(ph, ph * (glassBody * 0.6 + 0.55), 0.22 * edge);
         // 어두운 사진(야경 등)이 구슬 속에 검은 구멍처럼 보이지 않게: 그늘은 감정 빛으로 살짝 채우고,
         // 어두운 부분은 뒤쪽 빛이 조금 비쳐 나오게 (밝은 부분은 또렷하게 가림)
         float shadowK = (1.0 - smoothstep(0.05, 0.5, phL)) * 0.22;
-        ph += mix(vColB, vColA, 0.5) * shadowK;
+        ph += mix(glassBody, glassCore, 0.5) * shadowK;
         float a = m * phStr;
+#ifdef EMOTION_DEBUG
+        if (uEmotionDebug == 10) diagnostic += T * ph * a;
+#endif
         acc += T * ph * a;
         T *= 1.0 - a * mix(0.7, 0.92, smoothstep(0.08, 0.45, phL));
       }
@@ -490,18 +583,24 @@ void main() {
   if (dot(outD, outD) < 0.01) outD = reflect(lrd, -normalize(pe));
   vec3 outW = R * outD;
   vec3 tint = mix(vColB * 0.7 + 0.12, mix(vColB, vec3(1.0), 0.7), uClarity);
-  vec3 through = throughEnv(outW) * tint * uThrough;
+  vec3 transmittedLight = throughEnv(outW);
+  vec3 through = transmittedLight * tint * uThrough;
   if (uClear > 0.0) {
-    vec3 envR = mix(envColor(outW, rough * 0.5), throughEnv(outW), 0.35);
+    vec3 envR = mix(envColor(outW, rough * 0.5), transmittedLight, 0.35);
     // 맑은 유리라도 감정 색 유리를 지나온 빛 → 배경이 비쳐도 회색 · 우윳빛이 아니라 맑은 파스텔
     vec3 glassCol = mix(mix(vColB, vColA, 0.35), vec3(1.0), 0.38);
     through = mix(through, envR * glassCol * uThrough * 1.12, uClear * 0.6);
+  }
+  if (volumetric) {
+    vec3 tintAtExit = mix(glassBody, exitTint, 0.68);
+    vec3 transmitted = transmittedLight * (0.31 + tintAtExit * 0.69) * uThrough;
+    through = mix(through, transmitted, 0.83);
   }
   if (uGloss > 0.0) {
     // 유리구슬은 빛을 모아 반대편 안쪽에 따뜻한 빛 자국을 남긴다
     vec3 Ll = Rt * uLightDir;
     float caus = pow(max(dot(normalize(pe), -Ll), 0.0), 5.0);
-    through += uLightColor * mix(vColB, vec3(1.0, 0.95, 0.86), 0.55) * caus * uGloss * 0.55 * (sealed ? 0.3 : 1.0);
+    through += uLightColor * mix(glassBody, vec3(1.0, 0.95, 0.86), 0.55) * caus * uGloss * 0.55 * (sealed ? 0.3 : 1.0);
   }
   // 유리 두께감: 비스듬한 시선일수록 껍질 유리를 길게 지나며 살짝 물든다 (가장자리의 색 고리)
   float shellLen = hI > 0.0 ? max(tOut - (tExitIn - max(-bI - sqrt(max(hI, 0.0)), 0.0)), 0.0) : tOut;
@@ -578,6 +677,18 @@ void main() {
   float alpha = 1.0;
 #ifdef HERO
   alpha = mix(clamp(1.0 - T, 0.0, 1.0), 1.0, glassForm);
+#endif
+  if (volumetric) {
+    float peak = max(col.r, max(col.g, col.b));
+    col *= 1.0 / (1.0 + 0.25 * max(0.0, peak - 0.78));
+  }
+#ifdef EMOTION_DEBUG
+  if (uEmotionDebug == 7) diagnostic = T * through;
+  if (uEmotionDebug == 8) diagnostic = refl * F + uLightColor * spec + sheen + pearl + extra;
+  if (uEmotionDebug == 11) diagnostic = col;
+  if (uEmotionDebug != 0) {
+    gl_FragColor = vec4(max(diagnostic, 0.0), 1.0);
+  } else
 #endif
   gl_FragColor = vec4(neutralTone(col * uExposure), alpha);
   #include <colorspace_fragment>

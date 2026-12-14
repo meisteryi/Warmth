@@ -3,7 +3,7 @@ import { ORB_FRAGMENT, ORB_VERTEX } from './orbShader';
 import { getNoiseTexture } from './noise3d';
 import type { OrbTuning } from '../designs';
 import { EMOTIONS } from '../../emotional-memories/emotions';
-import { hexToLinear } from '../palette';
+import { emotionPalette, hexToLinear } from '../palette';
 
 export type OrbBackdrop = 'warm' | 'night';
 
@@ -36,6 +36,8 @@ export function createOrbUniforms(tuning: OrbTuning, backdrop: OrbBackdrop = 'wa
   const u: OrbUniforms = {
     uTime: { value: 0 },
     uEmotionPalette: { value: Object.values(EMOTIONS).map(([, color]) => lin(color)) },
+    uEmotionBody: { value: (Object.keys(EMOTIONS) as (keyof typeof EMOTIONS)[]).map((id) => new THREE.Vector3(...emotionPalette(id).body)) },
+    uEmotionAccent: { value: (Object.keys(EMOTIONS) as (keyof typeof EMOTIONS)[]).map((id) => new THREE.Vector3(...emotionPalette(id).accent)) },
     uNoise: { value: getNoiseTexture() },
     uClarity: { value: tuning.clarity },
     uRough: { value: tuning.rough },

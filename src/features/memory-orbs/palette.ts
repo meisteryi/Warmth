@@ -128,7 +128,7 @@ export function hexToLinear(hex: string): RGB {
  * - shape: 0 = 부드러운 성운, 0.5 = 빛의 리본, 1 = 작은 별빛 덩어리 (사이 값은 혼합)
  */
 const emotionIds = Object.keys(EMOTIONS);
-const emotionStyleCode = { nebula: 1, ribbon: 2, living: 3 };
+const emotionStyleCode = { nebula: 1, ribbon: 2, living: 3, before: 4 };
 
 export function emotionChannels(emotions: readonly EmotionWeight[] | undefined, style: EmotionStyle = 'living'): [number, number, number, number] {
   const channels: [number, number, number, number] = [0, 0, 0, 0];
@@ -139,6 +139,23 @@ export function emotionChannels(emotions: readonly EmotionWeight[] | undefined, 
   });
   channels[0] += emotionStyleCode[style] * 32;
   return channels;
+}
+
+// Body glass and the brightest accent are authored separately from the core swatch.
+const emotionGlass: Record<keyof typeof EMOTIONS, readonly [string, string]> = {
+  happiness: ['#E1A82B', '#FFE48B'], love: ['#CF4985', '#FFC0D5'],
+  flutter: ['#E98568', '#FFD1A9'], longing: ['#9673C9', '#DAC2F6'],
+  sadness: ['#4C7ECA', '#9ED7F2'], serenity: ['#4FAE99', '#C0F1DD'],
+  gratitude: ['#C79968', '#FFE0B6'], anxiety: ['#725BAC', '#C0A7E6'],
+  anger: ['#B84958', '#FFAB9B'], tired: ['#937465', '#D9B7A2'],
+  loneliness: ['#596F9B', '#B1C6E0'], anticipation: ['#D9B772', '#FFF1BE'],
+  relief: ['#7AAB81', '#DAF1C9'], pride: ['#CA873E', '#FFD584'],
+  joy: ['#DC7939', '#FFBD7D'], moved: ['#C384C7', '#F7D1EB'],
+};
+
+export function emotionPalette(id: keyof typeof EMOTIONS) {
+  const [body, accent] = emotionGlass[id];
+  return { core: hexToLinear(EMOTIONS[id][1]), body: hexToLinear(body), accent: hexToLinear(accent) };
 }
 
 export interface OrbLook {
