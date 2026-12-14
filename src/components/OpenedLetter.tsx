@@ -10,6 +10,7 @@ import { updateDiaryReactionInFirestore, getOrCreateUserId, getOrFetchRoomSalt }
 import { decryptText } from '@/lib/crypto';
 import { soundEngine } from '@/lib/audio';
 import { forceScrollToTop } from '@/lib/scrollUtils';
+import { LiveHighlightedText } from '@/features/emotional-memories/LiveHighlightedText';
 import ReportModal from '@/components/ReportModal';
 
 interface OpenedLetterProps {
@@ -490,7 +491,10 @@ export default function OpenedLetter({
               <div className={`my-6 font-serif-warm text-base sm:text-lg leading-relaxed whitespace-pre-line tracking-normal ${
                 theme === 'MIDNIGHT' ? 'text-[#F4EDE2]' : 'text-stone-800'
               }`}>
-                {diary.content}
+                {process.env.NEXT_PUBLIC_SENTENCE_HIGHLIGHTS === 'true' && roomCode && roomCode !== '777777' && diary.isWaxBroken
+                  ? <LiveHighlightedText key={roomCode + '/' + diary.diaryId} room={roomCode} diaryId={diary.diaryId}
+                    text={diary.content} canWrite={!isAuthor} partnerName={partnerName} />
+                  : diary.content}
               </div>
             </>
           )}

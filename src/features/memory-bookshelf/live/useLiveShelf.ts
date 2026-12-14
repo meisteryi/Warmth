@@ -56,6 +56,7 @@ function useAsyncStore<T>(roomCode: string, enabled: boolean, get: (room: string
 export interface LiveShelf {
   ready: boolean;
   records: ShelfRecord[];
+  diaries: DiaryData[] | null;
   members: CoupleMembers | null;
   myUid: string;
   loadBookContent: (book: BookModel) => Promise<BookContent | null>;
@@ -163,5 +164,5 @@ export function useLiveShelf({
     return buildBookContent(book, recs, people, L.lang);
   }, []);
 
-  return { ready: diaries !== null, records, members, myUid, loadBookContent };
+  return { ready: diaries !== null, records, diaries, members, myUid, loadBookContent };
 }

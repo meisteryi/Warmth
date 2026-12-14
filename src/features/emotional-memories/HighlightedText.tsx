@@ -1,5 +1,7 @@
 'use client';
 
+import { createPortal } from 'react-dom';
+import { highlightToolbarPosition } from './highlightPosition';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createAnchor, HIGHLIGHT_COLORS, resolveHighlights, type DiaryHighlight, type HighlightColor } from './highlights';
 
@@ -19,10 +21,12 @@ interface Props {
   onDelete: (id: string) => void;
 }
 
-type Selection = { start: number; end: number; x: number; y: number; bottom: number };
+type Selection = { start: number; end: number; left: number; top: number; docked: boolean };
 
 export function HighlightedText({ diaryId, text, viewerId, canHighlight, highlights, names, onSave, onDelete }: Props) {
   const body = useRef<HTMLSpanElement>(null);
+  const safeArea = useRef<HTMLSpanElement>(null);
+  const pendingChoice = useRef<Selection | null>(null);
   const [resolved, setResolved] = useState<Awaited<ReturnType<typeof resolveHighlights>>>([]);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [opened, setOpened] = useState<string[]>([]);
@@ -42,12 +46,16 @@ export function HighlightedText({ diaryId, text, viewerId, canHighlight, highlig
   useEffect(() => {
     if (!canHighlight) return;
     let frame = 0;
+    const visual = window.visualViewport;
     function updateSelection() {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         const current = window.getSelection();
         const element = body.current;
-        if (!element || !current?.rangeCount || current.isCollapsed) return setSelection(null);
+        if (!element || !current?.rangeCount || current.isCollapsed) {
+          if (!pendingChoice.current) setSelection(null);
+          return;
+        }
         const range = current.getRangeAt(0);
         if (!element.contains(range.startContainer) || !element.contains(range.endContainer)) return setSelection(null);
         const preceding = document.createRange();
@@ -55,17 +63,29 @@ export function HighlightedText({ diaryId, text, viewerId, canHighlight, highlig
         preceding.setEnd(range.startContainer, range.startOffset);
         const start = preceding.toString().length;
         const rect = range.getBoundingClientRect();
-        setSelection({ start, end: start + range.toString().length, x: (rect.left + rect.right) / 2, y: rect.top, bottom: rect.bottom });
+        const lines = Array.from(range.getClientRects()).filter((line) => line.width > 0 && line.height > 0);
+        const lastLine = lines.at(-1) ?? rect;
+        const viewport = { left: visual?.offsetLeft ?? 0, top: visual?.offsetTop ?? 0, width: visual?.width ?? window.innerWidth, height: visual?.height ?? window.innerHeight };
+        if (rect.bottom < viewport.top || rect.top > viewport.top + viewport.height) return setSelection(null);
+        const safe = safeArea.current && getComputedStyle(safeArea.current);
+        const inset = { left: parseFloat(safe?.paddingLeft || '0'), right: parseFloat(safe?.paddingRight || '0'), bottom: parseFloat(safe?.paddingBottom || '0') };
+        const position = highlightToolbarPosition(lastLine, viewport, { width: 278, height: 54 }, inset);
+        setSelection({ start, end: start + range.toString().length, ...position });
       });
     }
     document.addEventListener('selectionchange', updateSelection);
     document.addEventListener('scroll', updateSelection, true);
     window.addEventListener('resize', updateSelection);
+    visual?.addEventListener('resize', updateSelection);
+    visual?.addEventListener('scroll', updateSelection);
     return () => {
       cancelAnimationFrame(frame);
       document.removeEventListener('selectionchange', updateSelection);
       document.removeEventListener('scroll', updateSelection, true);
       window.removeEventListener('resize', updateSelection);
+      visual?.removeEventListener('resize', updateSelection);
+      visual?.removeEventListener('scroll', updateSelection);
+      pendingChoice.current = null;
     };
   }, [canHighlight]);
 
@@ -79,9 +99,11 @@ export function HighlightedText({ diaryId, text, viewerId, canHighlight, highlig
   }, [text, resolved]);
 
   async function add(color: HighlightColor) {
-    if (!selection || !canHighlight) return;
+    const selected = pendingChoice.current ?? selection;
+    pendingChoice.current = null;
+    if (!selected || !canHighlight) return;
     try {
-      const anchor = await createAnchor(text, selection.start, selection.end);
+      const anchor = await createAnchor(text, selected.start, selected.end);
       if (!anchor) return;
       const now = new Date().toISOString();
       const id = crypto.randomUUID();
@@ -96,6 +118,7 @@ export function HighlightedText({ diaryId, text, viewerId, canHighlight, highlig
   }
 
   return <>
+    <span ref={safeArea} aria-hidden="true" style={{ position: 'fixed', visibility: 'hidden', pointerEvents: 'none', paddingLeft: 'env(safe-area-inset-left)', paddingRight: 'env(safe-area-inset-right)', paddingBottom: 'env(safe-area-inset-bottom)' }} />
     <span ref={body} style={{ userSelect: 'text', WebkitUserSelect: 'text' }}>
       {segments.map(({ start, value, marks }) => {
         const mark = marks.at(-1);
@@ -109,13 +132,19 @@ export function HighlightedText({ diaryId, text, viewerId, canHighlight, highlig
         </mark>;
       })}
     </span>
-    {canHighlight && selection && <div role="toolbar" aria-label="형광펜 색상" className="flex gap-1 rounded-full border border-stone-200 bg-[#fffaf1] p-1.5 text-[#292524] shadow-sm"
-      style={{ position: 'fixed', zIndex: 80, left: Math.min(window.innerWidth - 116, Math.max(116, selection.x)), top: selection.y > 150 ? selection.y - 49 : Math.min(window.innerHeight - 45, selection.bottom + 8), transform: 'translateX(-50%)' }}>
-      {Object.entries(labels).map(([id, label]) => <button key={id} type="button" aria-label={label} title={label} className="grid size-8 place-items-center rounded-full focus-visible:outline"
-        onPointerDown={(event) => event.preventDefault()} onClick={() => void add(id as HighlightColor)}>
+    {canHighlight && selection && createPortal(<div role="toolbar" aria-label="형광펜 색상" className="flex h-[54px] w-[278px] items-center justify-center rounded-full border border-stone-200 bg-[#fffaf1] text-[#292524] shadow-sm"
+      data-docked={selection.docked}
+      style={{ position: 'fixed', zIndex: 80, left: selection.left, top: selection.top }}>
+      {Object.entries(labels).map(([id, label]) => <button key={id} type="button" aria-label={label} title={label} className="grid size-11 place-items-center rounded-full focus-visible:outline"
+        onPointerDown={(event) => {
+          pendingChoice.current = selection;
+          if (event.pointerType === 'mouse') event.preventDefault();
+        }}
+        onPointerCancel={() => { pendingChoice.current = null; if (window.getSelection()?.isCollapsed) setSelection(null); }}
+        onClick={() => void add(id as HighlightColor)}>
         <span className="size-5 rounded-full border border-stone-400/30" style={{ backgroundColor: HIGHLIGHT_COLORS[id as HighlightColor] }} />
       </button>)}
-    </div>}
+    </div>, document.body)}
     {error && <p role="status">문장을 담지 못했어요. 다시 선택해 주세요.</p>}
     {openedHighlights.length > 0 && <aside aria-label="문장 하이라이트" className="my-4 rounded-xl border border-stone-300 bg-[#fffaf1] p-4 text-sm text-[#292524]">
       {openedHighlights.map((item) => <HighlightNote key={item.id} item={item} name={names[item.creatorId]} editable={item.creatorId === viewerId && canHighlight} onSave={onSave} onDelete={onDelete} />)}

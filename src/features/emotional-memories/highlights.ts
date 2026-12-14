@@ -68,3 +68,18 @@ export async function resolveHighlights(text: string, highlights: readonly Diary
     return range ? [{ ...range, highlight }] : [];
   });
 }
+
+export function decodeDiaryHighlight(diaryId: string, value: unknown, owner: string, id?: string): DiaryHighlight | null {
+  if (!value || typeof value !== 'object') return null;
+  const item = value as DiaryHighlight;
+  const anchor = item.anchor;
+  if (item.id !== id || item.diaryId !== diaryId || item.creatorId !== owner ||
+      !Object.hasOwn(HIGHLIGHT_COLORS, item.color) || !anchor ||
+      !['quote', 'before', 'after', 'version'].every((field) => typeof anchor[field as keyof typeof anchor] === 'string') ||
+      !Number.isInteger(anchor.start) || !Number.isInteger(anchor.end) ||
+      anchor.start < 0 || anchor.end <= anchor.start || anchor.quote.length !== anchor.end - anchor.start ||
+      typeof item.createdAt !== 'string' || !Number.isFinite(Date.parse(item.createdAt)) ||
+      typeof item.updatedAt !== 'string' || !Number.isFinite(Date.parse(item.updatedAt)) ||
+      (item.comment !== undefined && typeof item.comment !== 'string')) return null;
+  return item;
+}

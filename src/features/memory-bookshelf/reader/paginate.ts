@@ -212,8 +212,9 @@ export function paginateBook(book: BookContent, o: PaginateOptions): PaginatedBo
           const right = Math.min(l.text.length, end - offset);
           return left < right ? [{ start: left, end: right, color }] : [];
         });
+        const start = offset;
         offset += l.text.length;
-        add({ t: 'text', highlights: lineMarks?.length ? lineMarks : undefined, x: x0Of(page) + indent, y, w: cw - indent, text: l.text, role, align: 'left', tone: t, src: src && curRec ? { rec: curRec.id, blk, para: pi, join: li === 0 ? '' : l.join } : undefined });
+        add({ t: 'text', highlights: lineMarks?.length ? lineMarks : undefined, x: x0Of(page) + indent, y, w: cw - indent, text: l.text, role, align: 'left', tone: t, src: src && curRec ? { rec: curRec.id, blk, para: pi, join: li === 0 ? '' : l.join, start } : undefined });
         if (l.text.trim()) say(l.text);
         y += h;
       });

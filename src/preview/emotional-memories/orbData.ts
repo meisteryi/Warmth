@@ -1,4 +1,5 @@
 import { EMOTIONS, type EmotionId, type EmotionStyle, type EmotionWeight } from '@/features/emotional-memories/emotions';
+import { renderIntensities, type EmotionIntensities } from '@/features/emotional-memories/intensities';
 import type { WaxPieceData } from '@/features/memory-jar-3d/types';
 import { WEATHER_STAMPS } from '@/types/diary';
 import { hashString, rng } from '@/features/memory-orbs/seed';
@@ -79,8 +80,11 @@ function makeRecord(index: number, weights: EmotionWeight[]) {
   if (index % 9 === 0) photos.push(`sample:${photoIds[(index + 1) % photoIds.length]}`);
   const date = new Date(Date.UTC(2026, 11, 14 - index, 11));
   const content = `${place} 오늘 하루를 돌아봤어.\n\n${weights.map(({ id }) => sentences[id]).join(' ')}`;
+  const peak = 68 + Math.floor(random() * 33);
+  const maxWeight = Math.max(...weights.map(({ weight }) => weight));
+  const intensities: EmotionIntensities = Object.fromEntries(weights.map(({ id, weight }) => [id, Math.round(weight * peak / maxWeight)]));
   return {
-    id, date, photos, content, title: `${place} 떠오른 마음`, emotions: weights.map((item) => ({ ...item })),
+    intensities, id, date, photos, content, title: `${place} 떠오른 마음`, emotions: weights.map((item) => ({ ...item })),
     author: names[index % 2], stamp: WEATHER_STAMPS[Math.floor(random() * WEATHER_STAMPS.length)],
   };
 }
@@ -108,15 +112,15 @@ export type PreviewRecord = (typeof records)[number];
 export const states = ['completed', 'pending', 'failed', 'disabled', 'legacy', 'sealed'] as const;
 export type PreviewStatus = (typeof states)[number];
 
-export function previewPiece(record: PreviewRecord, style: EmotionStyle | 'c3', showPhoto: boolean, status: PreviewStatus = 'completed'): WaxPieceData {
+export function previewPiece(record: PreviewRecord, style: EmotionStyle | 'c3' | 'mixed', showPhoto: boolean, status: PreviewStatus = 'completed'): WaxPieceData {
   const sealed = status === 'sealed';
   const authorId = record.author === names[0] ? 'jiwoo' : 'harin';
   return {
     id: record.id, color: '#6B1724', label: '버건디', title: sealed ? '' : record.title,
     date: record.date.toISOString().slice(0, 10), authorName: record.author,
     shapeType: 'SEAL_COIN', size: 1, sealed,
-    emotions: style !== 'c3' && status === 'completed' ? record.emotions : undefined,
-    emotionStyle: style === 'c3' ? undefined : style,
+    emotions: style !== 'c3' && status === 'completed' ? (style === 'mixed' ? renderIntensities(record.intensities) : record.emotions) : undefined,
+    emotionStyle: style === 'c3' || style === 'mixed' ? undefined : style,
     diary: sealed ? undefined : {
       diaryId: record.id, authorId, authorName: record.author, recipientId: authorId === 'jiwoo' ? 'harin' : 'jiwoo',
       recipientName: authorId === 'jiwoo' ? names[1] : names[0], title: record.title, content: record.content,

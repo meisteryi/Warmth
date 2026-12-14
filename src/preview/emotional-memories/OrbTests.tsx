@@ -4,6 +4,9 @@ import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MemoryJarCanvas, type MemoryJarCanvasHandle, type OrbCanvasDebug } from '@/features/memory-jar-3d/MemoryJarCanvas';
 import type { OrbJarController } from '@/features/memory-orbs/OrbJarController';
+import { assignedOrbVariant } from '@/features/memory-orbs/variant';
+import { renderIntensities } from '@/features/emotional-memories/intensities';
+import EmotionFlow from './EmotionFlow';
 import { EMOTIONS, normalizeEmotions, type EmotionId, type EmotionWeight } from '@/features/emotional-memories/emotions';
 import { renderSamplePhoto } from '@/preview/memory-orbs/samplePhotos';
 import { emotionIds, emotionLabel, photoIds, previewPiece, records, requiredCases, states, type PreviewRecord, type PreviewStatus } from './orbData';
@@ -11,7 +14,7 @@ import { fixedSeed, type OrbSample, type RenderStyle } from './OrbGallery';
 
 const OrbGallery = dynamic(() => import('./OrbGallery'), { ssr: false });
 const variants = { nebula: 'A · Deep Nebula', ribbon: 'B · Aurora Silk', living: 'C · Living Memory', before: 'Before', c3: 'C3' } as const;
-const modes = { jar: '수집병', single: '단일 감정', mixed: '복합 감정', abc: 'A/B/C 비교', compare: 'C3 비교', lab: '실험실', distribution: '분포 비교' } as const;
+const modes = { jar: '수집병', single: '단일 감정', mixed: '복합 감정', abc: 'A/B/C 비교', compare: 'C3 비교', lab: '실험실', distribution: '분포 비교', analysis: '감정 분석', history: '과거 일기' } as const;
 type Mode = keyof typeof modes;
 const debugViews = ['최종 합성', '감정 색상 필드', '공간 마스크', '내부 밀도', '성운', '리본', '발광', '투과', '반사', '별가루', '사진', '톤 매핑 이전'];
 const stateNames = ['분석 완료', '분석 대기', '분석 실패', '분석 비활성화', '기존 도장', '봉인된 상대 일기'];
@@ -35,6 +38,7 @@ export default function OrbTests() {
   const [mode, setMode] = useState(initialMode);
   const [count, setCount] = useState(60);
   const [style, setStyle] = useState<RenderStyle>('living');
+  const [jarStyle, setJarStyle] = useState<RenderStyle | 'mixed'>('mixed');
   const [weightInput, setWeightInput] = useState<EmotionWeight[]>(requiredCases[defaultCase]);
   const [chosen, setChosen] = useState(String(defaultCase));
   const [comparisonSingle, setComparisonSingle] = useState('');
@@ -66,8 +70,8 @@ export default function OrbTests() {
   const weights = useMemo(() => normalizeEmotions(weightInput) ?? [], [weightInput]);
   const pieces = useMemo(() => {
     const list = records.slice(0, count);
-    return list.map((item) => previewPiece(item, style, !!photo, status));
-  }, [count, style, photo, status]);
+    return list.map((item) => previewPiece(item, jarStyle, !!photo, status));
+  }, [count, jarStyle, photo, status]);
   const orb = useMemo(() => ({
     scope: 'emotional-memories-preview', autoBirth: false, onController, photoResolver,
     forceTier: low ? 4 : undefined,
@@ -117,7 +121,7 @@ export default function OrbTests() {
       {Object.entries(modes).map(([id, label]) => <button key={id} type="button" className={mode === id ? 'em-tab em-tab-active' : 'em-tab'}
         aria-pressed={mode === id} onClick={() => changeMode(id as Mode)}>{label}</button>)}
     </nav>
-    {mode === 'jar' ? <>
+    {mode === 'analysis' || mode === 'history' ? <EmotionFlow key={mode} historical={mode === 'history'} /> : mode === 'jar' ? <>
       <div className="relative h-[min(580px,65svh)] min-h-[330px] overflow-hidden rounded-2xl border border-[#e4d6c9]">
         <MemoryJarCanvas ref={canvas} pieces={pieces} options={jarOptions} orb={orb} className="h-full w-full" showHint={false} showSunlightBadge={false}
           onOpenDiaryPiece={(piece) => { if (!piece.sealed) setRecord(records.find(({ id }) => id === piece.id)); }} />
@@ -134,7 +138,12 @@ export default function OrbTests() {
         <h2 className="font-semibold">{record.title}</h2>
         <p className="text-sm">{record.author} · {record.date.toISOString().slice(0, 10)}</p>
         <p className="whitespace-pre-wrap">{record.content}</p>
-        {status === 'completed' && <p className="text-sm">{emotionLabel(record.emotions)}</p>}
+        {status === 'completed' && <details className="text-sm">
+          <summary>이날의 마음</summary>
+          <p>{emotionLabel(renderIntensities(record.intensities))}</p>
+          <p>{Object.entries(record.intensities).map(([id, intensity]) => `${EMOTIONS[id as EmotionId][0]} ${intensity}`).join(' ? ')} (독립 강도)</p>
+          <p>TEST ? {variants[assignedOrbVariant(record.id)]} ? {record.id}</p>
+        </details>}
         <button type="button" className="em-tab" onClick={() => setRecord(undefined)}>닫기</button>
       </article>}
       <details className="text-sm">
@@ -185,7 +194,11 @@ export default function OrbTests() {
     <details className="rounded-xl border border-[#e4d6c9] p-3 text-sm">
       <summary>TEST · 렌더링 설정</summary>
       <div className="mt-3 flex flex-wrap gap-3">
-        <select aria-label="표현 방식" value={style} onChange={(event) => setStyle(event.target.value as RenderStyle)}>
+        <select aria-label="표현 방식" value={mode === 'jar' ? jarStyle : style} onChange={(event) => {
+          if (mode === 'jar') setJarStyle(event.target.value as RenderStyle | 'mixed');
+          else setStyle(event.target.value as RenderStyle);
+        }}>
+          {mode === 'jar' && <option value="mixed">A/B/C 혼합</option>}
           {Object.entries(variants).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
         </select>
         <select aria-label="사진" value={photo} onChange={(event) => setPhoto(event.target.value)}>
@@ -202,6 +215,10 @@ export default function OrbTests() {
           {debugViews.map((label, i) => <option key={i} value={i}>{label}</option>)}
         </select>}
       </div>
+      {mode === 'jar' && jarStyle === 'mixed' && status === 'completed' && <p>
+        {(['nebula', 'ribbon', 'living'] as const).map((variant, index) =>
+          `${'ABC'[index]} ${pieces.filter((piece) => piece.emotions?.length && assignedOrbVariant(piece.id) === variant).length}`).join(' ? ')}
+      </p>}
       {mode === 'jar' && <p className="mt-2 text-[#79584e]">{metrics || '성능 측정 대기 중'}</p>}
     </details>
   </section>;

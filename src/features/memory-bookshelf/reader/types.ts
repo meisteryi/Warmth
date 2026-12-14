@@ -105,7 +105,7 @@ export interface TextItem {
   align?: 'left' | 'center' | 'right';
   tone?: InkTone;
   /** 본문 복원 검증용: 원본 블록 위치와 앞줄과의 연결 문자 */
-  src?: { rec: string; blk: number; para: number; join: string };
+  src?: { rec: string; blk: number; para: number; join: string; start?: number };
 }
 
 export interface PhotoItem {

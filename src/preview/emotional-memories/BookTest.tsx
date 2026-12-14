@@ -1,6 +1,6 @@
 ﻿'use client';
 
-import { useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import BookshelfView, { type BookshelfApi } from '@/features/memory-bookshelf/components/BookshelfView';
 import { buildBookContent, type ReaderRecord } from '@/features/memory-bookshelf/reader';
 import type { ShelfRecord } from '@/features/memory-bookshelf/types';
@@ -23,6 +23,14 @@ const seen: string[] = [];
 export default function BookTest({ diary, text, viewer, highlights }: Props) {
   const api = useRef<BookshelfApi | null>(null);
   const sealed = diary.id === 'sealed';
+  useEffect(() => {
+    if (sealed) return;
+    let current = true;
+    void resolveHighlights(text, highlights).then((marks) => {
+      if (current) api.current?.updateDiaryHighlights(diary.id, text, marks.map(({ start, end, highlight }) => ({ start, end, color: highlight.color })));
+    });
+    return () => { current = false; };
+  }, [diary.id, highlights, sealed, text]);
   const records = useMemo<ShelfRecord[]>(() => [{
     id: diary.id, kind: 'DIARY', monthKey: diary.date.slice(0, 7), dateKey: diary.date,
     label: diary.title, sealed, pages: 12,

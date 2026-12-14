@@ -1,0 +1,72 @@
+'use client';
+
+import { useEffect, useMemo, useState } from 'react';
+import { auth } from '@/lib/firebase';
+import type { DiaryData } from '@/types/diary';
+import { monthKeyOfIso } from '@/features/memory-bookshelf/month';
+import { HIGHLIGHT_COLORS, type DiaryHighlight } from './highlights';
+import { watchDiaryAnnotations } from './watchReadingHighlights';
+
+type Page = { uid: string; highlights: DiaryHighlight[] };
+
+export default function LiveHighlightCollection({ room, diaries, onClose, onRead }: {
+  room: string;
+  diaries: DiaryData[];
+  onClose: () => void;
+  onRead: (diaryId: string, month: string) => void;
+}) {
+  const [month, setMonth] = useState('');
+  const [search, setSearch] = useState('');
+  const [owner, setOwner] = useState('all');
+  const [direction, setDirection] = useState('new');
+  const [recalled, setRecalled] = useState('');
+  const [pages, setPages] = useState<Record<string, Page>>({});
+  const months = useMemo(() => [...new Set(diaries.filter((diary) => diary.isWaxBroken && diary.createdAt)
+    .map((diary) => monthKeyOfIso(diary.createdAt)))].sort().reverse(), [diaries]);
+  const currentMonth = months.includes(month) ? month : months[0];
+  const visible = useMemo(() => diaries.filter((diary) => diary.isWaxBroken && monthKeyOfIso(diary.createdAt) === currentMonth), [diaries, currentMonth]);
+
+  useEffect(() => watchDiaryAnnotations(room, visible.map(({ diaryId }) => diaryId), (id, uid, highlights) => {
+    setPages((old) => ({ ...old, [id]: { uid, highlights } }));
+  }), [room, visible]);
+
+  const term = search.trim().toLocaleLowerCase();
+  const rows = visible.flatMap((diary) => {
+    const page = pages[diary.diaryId];
+    if (!page || page.uid !== auth.currentUser?.uid) return [];
+    return (page?.highlights ?? []).filter((item) => {
+      const mine = item.creatorId === page?.uid;
+      return (owner === 'all' || (owner === 'mine' ? mine : !mine)) &&
+        [item.anchor.quote, item.comment, diary.title].some((value) => value?.toLocaleLowerCase().includes(term));
+    }).map((item) => ({ item, diary, mine: item.creatorId === page?.uid }));
+  }).sort((a, b) => (direction === 'new' ? -1 : 1) * a.item.createdAt.localeCompare(b.item.createdAt));
+  const entry = rows.find(({ item }) => item.id === recalled);
+  const displayed = entry ? [entry, ...rows.filter(({ item }) => item.id !== recalled)] : rows;
+
+  return <section className="absolute inset-0 z-40 space-y-3 overflow-y-auto bg-[#faf7f2] p-4">
+    <div className="flex items-center justify-between">
+      <h2 className="text-xl font-semibold">마음에 담은 문장</h2>
+      <button type="button" className="rounded-full border border-stone-300 px-3 py-1.5 text-sm" onClick={onClose}>닫기</button>
+    </div>
+    <div className="flex flex-wrap gap-2 text-sm">
+      <select aria-label="일기 월" value={currentMonth ?? ''} onChange={(event) => setMonth(event.target.value)}>
+        {months.map((value) => <option key={value}>{value}</option>)}
+      </select>
+      <select aria-label="하이라이트 작성자" value={owner} onChange={(event) => setOwner(event.target.value)}>
+        <option value="all">전체</option><option value="mine">내가 담은 문장</option><option value="partner">상대가 담은 문장</option>
+      </select>
+      <select aria-label="정렬" value={direction} onChange={(event) => setDirection(event.target.value)}>
+        <option value="new">최신순</option><option value="old">오래된순</option>
+      </select>
+      <input type="search" className="min-w-0 rounded-md border border-stone-300 px-2" placeholder="문장 검색" aria-label="문장 검색" value={search} onChange={(event) => setSearch(event.target.value)} />
+      <button type="button" className="underline" disabled={!rows.length} onClick={() => setRecalled(rows[Math.floor(Math.random() * rows.length)].item.id)}>지난 마음 꺼내보기</button>
+    </div>
+    {!displayed.length && <p className="py-6 text-sm text-stone-500">담아 둔 문장이 여기에 모여요.</p>}
+    {displayed.map(({ item, diary, mine }) => <article key={item.id} className="space-y-2 rounded-xl border border-stone-200 bg-white/65 p-4">
+      <blockquote className="border-l-4 pl-3" style={{ borderColor: HIGHLIGHT_COLORS[item.color] }}>{item.anchor.quote}</blockquote>
+      {item.comment && <p className="text-sm">{item.comment}</p>}
+      <p className="text-xs text-stone-600">{diary.title} · {diary.authorName}님의 일기 · {mine ? '내가 담음' : '상대가 담음'} · {item.createdAt.slice(0, 10)}</p>
+      <button type="button" className="text-sm underline" onClick={() => onRead(diary.diaryId, currentMonth)}>책에서 읽기</button>
+    </article>)}
+  </section>;
+}

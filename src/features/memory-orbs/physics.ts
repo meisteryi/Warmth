@@ -190,7 +190,9 @@ export class OrbPhysics {
       this.shakeOffset.z *= 0.85;
     }
     if (!this.isActive) return false;
-    this.step(Math.min(dt, 1 / 30), true);
+    const elapsed = Math.min(dt, 1 / 30);
+    const steps = Math.ceil(elapsed * 60);
+    for (let i = 0; i < steps; i++) this.step(elapsed / steps, true);
     return true;
   }
 
@@ -299,7 +301,7 @@ export class OrbPhysics {
       active++;
     }
     // 모두 잠드는 순간 한 번: 깊은 더미에 남은 미세한 겹침을 위치만으로 정리 (움직임이 끝난 뒤라 눈에 띄지 않음)
-    if (active === 0 && this.activeCount > 0) this.relax(12);
+    if (active === 0 && this.activeCount > 0) this.relax(this.bodies.length >= 120 ? 32 : 12);
     this.activeCount = active;
   }
 

@@ -1,0 +1,53 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { db, subscribeAuthUser } from '@/lib/firebase';
+import { getOrFetchRoomSalt } from '@/lib/roomService';
+import { decodeDiaryHighlight, type DiaryHighlight } from './highlights';
+import { HighlightedText } from './HighlightedText';
+import { emotionalStore } from './store';
+
+type Connection = { uid: string; store: ReturnType<typeof emotionalStore>; highlights: DiaryHighlight[] };
+
+export function LiveHighlightedText({ room, diaryId, text, canWrite, partnerName }: {
+  room: string; diaryId: string; text: string; canWrite: boolean; partnerName?: string;
+}) {
+  const [connection, setConnection] = useState<Connection | null>(null);
+  const [saveFailed, setSaveFailed] = useState(false);
+
+  useEffect(() => {
+    let version = 0;
+    let stop: (() => void) | undefined;
+    const unsubscribe = subscribeAuthUser(async (user) => {
+      const current = ++version;
+      stop?.();
+      setConnection(null);
+      if (!user) return;
+      try {
+        const salt = await getOrFetchRoomSalt(room);
+        if (!salt || current !== version) return;
+        const store = emotionalStore(db, { room, diary: diaryId, salt, userUid: user.uid });
+        stop = store.watchHighlights((value, owner, id) => {
+          return decodeDiaryHighlight(diaryId, value, owner, id);
+        }, (highlights) => {
+          if (current === version) setConnection({ uid: user.uid, store, highlights });
+        }, () => { if (current === version) setConnection(null); });
+      } catch {
+        if (current === version) setConnection(null);
+      }
+    });
+    return () => { version++; stop?.(); unsubscribe(); };
+  }, [room, diaryId]);
+
+  if (!connection) return text;
+  const names = Object.fromEntries(connection.highlights.map(({ creatorId }) =>
+    [creatorId, creatorId === connection.uid ? '나' : partnerName || '상대방']));
+  names[connection.uid] = '나';
+  return <>
+    <HighlightedText diaryId={diaryId} text={text} viewerId={connection.uid} canHighlight={canWrite}
+      highlights={connection.highlights} names={names}
+      onSave={(item) => { setSaveFailed(false); void connection.store.save('highlights', item.id, item).catch(() => setSaveFailed(true)); }}
+      onDelete={(id) => { setSaveFailed(false); void connection.store.remove('highlights', id).catch(() => setSaveFailed(true)); }} />
+    {saveFailed && <p role="status">문장을 저장하지 못했어요. 다시 시도해 주세요.</p>}
+  </>;
+}

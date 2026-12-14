@@ -18,6 +18,10 @@ import { hapticFeedback } from '@/lib/haptics';
 import { soundEngine } from '@/lib/audio';
 import FeatureBoundary from '@/components/FeatureBoundary';
 import BookshelfView, { type BookshelfApi } from '../components/BookshelfView';
+import LiveHighlightCollection from '@/features/emotional-memories/LiveHighlightCollection';
+import { bookIdOf } from '../books';
+import { watchReadingHighlights } from '@/features/emotional-memories/watchReadingHighlights';
+import type { BookshelfViewProps } from '../components/BookshelfView';
 import { useLiveShelf } from './useLiveShelf';
 import { emptyPrefs, loadLocalPrefs, mergePrefs, saveLocalPrefs, saveRemotePrefs, type BookshelfPrefs, type CollectionMode } from './prefs';
 
@@ -140,6 +144,12 @@ function LiveBookshelf({ roomCode, roomData, userName, partnerName, lang, prefs,
   const nowMs = useClock();
   const shelf = useLiveShelf({ roomCode, roomData, userName, partnerName, lang });
   const [reading, setReading] = useState(false);
+  const [showHighlights, setShowHighlights] = useState(false);
+  const readingApi = useRef<BookshelfApi | null>(null);
+  const highlightsEnabled = process.env.NEXT_PUBLIC_SENTENCE_HIGHLIGHTS === 'true' && roomCode !== '777777';
+  const subscribeReadingHighlights = useCallback<NonNullable<BookshelfViewProps['subscribeReadingHighlights']>>(
+    (book, apply) => watchReadingHighlights(roomCode, book, apply), [roomCode],
+  );
 
   const markSeen = useCallback((ids: string[]) => update((p) => ({ ...p, seen: [...new Set([...p.seen, ...ids])] })), [update]);
   const setReadPos = useCallback((id: string, page: number) => update((p) => ({ ...p, readPos: { ...p.readPos, [id]: page } }), 'local'), [update]);
@@ -176,11 +186,22 @@ function LiveBookshelf({ roomCode, roomData, userName, partnerName, lang, prefs,
             readingPosition={readingPosition}
             onReadingPosition={setReadPos}
             onReadingChange={onReadingChange}
+            subscribeReadingHighlights={highlightsEnabled ? subscribeReadingHighlights : undefined}
             onToast={onToast}
             onApi={(api) => {
+              readingApi.current = api;
               if (process.env.NEXT_PUBLIC_FIRESTORE_EMULATOR_HOST) window.__bookshelf = api;
             }}
           />
+          {highlightsEnabled && !reading && <button type="button"
+            className="absolute left-4 top-4 z-30 rounded-full border border-stone-300 bg-[#faf7f2] px-3 py-2 text-sm"
+            onClick={() => setShowHighlights(true)}>마음에 담은 문장</button>}
+          {highlightsEnabled && showHighlights && shelf.diaries && <LiveHighlightCollection key={roomCode}
+            room={roomCode} diaries={shelf.diaries} onClose={() => setShowHighlights(false)}
+            onRead={(diary, month) => {
+              setShowHighlights(false);
+              readingApi.current?.read(bookIdOf(roomCode, 'DIARY', month), diary);
+            }} />}
         </div>
       ) : (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-stone-500" data-testid="bookshelf-loading">
