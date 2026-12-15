@@ -66,7 +66,7 @@ export async function runDiaryIntensityJob(
     const day = new Date(now).toISOString().slice(0, 10);
     const rate = limit.data();
     const dailyCount = rate?.day === day ? rate.count : 0;
-    if ((rate?.nextAt ?? 0) > now || dailyCount >= 30) return 'pending';
+    if ((rate?.nextAt ?? 0) > now || dailyCount >= 100) return 'pending';
     tx.set(quota, { nextAt: now + COOLDOWN_MS, day, count: dailyCount + 1 });
     tx.set(job, { cacheKey, attempt, attempts: sameVersion ? previous.attempts + 1 : 1, state: 'pending', leaseUntil: now + LEASE_MS, outputVersion: snapshotVersion(previousOutput), diaryVersion: encryptedContentVersion(diaryDoc) });
     return 'claimed';

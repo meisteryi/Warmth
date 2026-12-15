@@ -5,6 +5,7 @@ import { db, subscribeAuthUser } from '@/lib/firebase';
 import { getOrFetchRoomSalt } from '@/lib/roomService';
 import { decodeDiaryHighlight, type DiaryHighlight } from './highlights';
 import { HighlightedText } from './HighlightedText';
+import { emotionalRequest } from './client';
 import { emotionalStore } from './store';
 
 type Connection = { uid: string; store: ReturnType<typeof emotionalStore>; highlights: DiaryHighlight[] };
@@ -15,6 +16,16 @@ export function LiveHighlightedText({ room, diaryId, text, canWrite, partnerName
   const [connection, setConnection] = useState<Connection | null>(null);
   const [saveFailed, setSaveFailed] = useState(false);
 
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    const opened = (event: Event) => {
+      const detail = (event as CustomEvent).detail;
+      if (detail?.room === room && detail.diary === diaryId) setRevision(n => n + 1);
+    };
+    window.addEventListener('warmth-emotional-open', opened);
+    return () => window.removeEventListener('warmth-emotional-open', opened);
+  }, [room, diaryId]);
+
   useEffect(() => {
     let version = 0;
     let stop: (() => void) | undefined;
@@ -24,6 +35,7 @@ export function LiveHighlightedText({ room, diaryId, text, canWrite, partnerName
       setConnection(null);
       if (!user) return;
       try {
+        await emotionalRequest(room, 'prepare', { diary: diaryId });
         const salt = await getOrFetchRoomSalt(room);
         if (!salt || current !== version) return;
         const store = emotionalStore(db, { room, diary: diaryId, salt, userUid: user.uid });
@@ -37,7 +49,7 @@ export function LiveHighlightedText({ room, diaryId, text, canWrite, partnerName
       }
     });
     return () => { version++; stop?.(); unsubscribe(); };
-  }, [room, diaryId]);
+  }, [room, diaryId, revision]);
 
   if (!connection) return text;
   const names = Object.fromEntries(connection.highlights.map(({ creatorId }) =>

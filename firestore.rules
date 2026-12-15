@@ -462,5 +462,50 @@ service cloud.firestore {
     match /{document=**} {
       allow read, write: if false;
     }
+    function diary(room, id) {
+      return /databases/$(database)/documents/rooms/$(room)/diaries/$(id);
+    }
+    function access(room, id) {
+      return /databases/$(database)/documents/rooms/$(room)/emotionalAccess/$(id);
+    }
+    function mayRead(room, id, authorOnly) {
+      let receipt = get(access(room, id)).data;
+      let source = get(diary(room, id)).data;
+      let currentRoom = get(/databases/$(database)/documents/rooms/$(room)).data;
+      return request.auth != null && source.content == receipt.sourceCipher && source.authorId == receipt.authorId &&
+        currentRoom.members.hasAll([receipt.authorId, receipt.recipientId]) &&
+        currentRoom.authMap[request.auth.uid] == (request.auth.uid == receipt.authorUid ? receipt.authorId : receipt.recipientId) &&
+        (get(access(room, id)).data.authorUid == request.auth.uid ||
+         (!authorOnly && source.isWaxBroken == true && get(access(room, id)).data.opened == true &&
+          get(access(room, id)).data.recipientUid == request.auth.uid));
+    }
+    function envelope(data) {
+      return data.keys().hasOnly(['schemaVersion', 'ownerUid', 'ciphertext', 'updatedAt', 'source']) &&
+        data.schemaVersion == 2 && data.ownerUid == request.auth.uid &&
+        data.updatedAt == request.time && data.ciphertext is string &&
+        data.ciphertext.size() <= 24000 &&
+        data.ciphertext.matches('^e2ee:v1:[A-Za-z0-9+/]+={0,2}:[A-Za-z0-9+/]+={0,2}$');
+    }
+    match /rooms/{room}/emotionalAccess/{id} {
+      // The authoritative app service must write these receipts using verified account and seal state.
+      allow read, write: if false;
+
+      match /highlights/{highlight} {
+        allow read: if mayRead(room, id, false) && get(access(room, id)).data.opened == true;
+        allow create: if mayRead(room, id, false) && get(access(room, id)).data.opened == true &&
+          get(access(room, id)).data.recipientUid == request.auth.uid && envelope(request.resource.data) && !('source' in request.resource.data);
+        allow update: if mayRead(room, id, false) && get(access(room, id)).data.opened == true &&
+          resource.data.ownerUid == request.auth.uid && envelope(request.resource.data) && !('source' in request.resource.data);
+        allow delete: if mayRead(room, id, false) && get(access(room, id)).data.opened == true &&
+          resource.data.ownerUid == request.auth.uid;
+      }
+
+      match /emotions/{record} {
+        allow get: if record == 'current' && mayRead(room, id, false);
+        allow create, update: if record == 'current' && mayRead(room, id, true) && envelope(request.resource.data) && request.resource.data.source == 'MANUAL';
+        allow delete: if record == 'current' && mayRead(room, id, true);
+        allow list: if false;
+      }
+    }
   }
 }
