@@ -55,3 +55,29 @@ firebase deploy --only firestore:rules --project 실제프로젝트ID
 ~~~powershell
 firebase emulators:exec --only auth,firestore --project demo-warmth-receipts --config firebase.receipts-test.json "node scripts/test-emotional-memories-receipts.mjs"
 ~~~
+
+## PR #5 최종 점검과 관리자 작업 순서
+
+이번 출시는 지정한 한 방과 두 계정 전용이다. 현재 로그인 사용자의 서버 권한 확인이 성공한 방에서만 설정, 하이라이트 도구·모음집, 복합 구슬 구독을 활성화한다. 다른 방에서도 기존 가입·일기 흐름을 그대로 사용한다. 방 코드와 UID 목록을 공개 빌드 환경변수로 배포하지 않는다.
+
+### 1. 백업을 먼저 확보한다 (프로젝트 관리자)
+
+- Firebase Console의 프로젝트 설정에서 운영 앱의 프로젝트 ID를 확인하고 Google Cloud Console에서 같은 프로젝트와 Firestore 데이터베이스를 선택한다.
+- Firestore → Import/Export → Export에서 모든 문서를 선택한다. 운영자의 비공개 Cloud Storage 버킷에 새 전용 접두사를 사용한다. 완료 상태, 대상 데이터베이스, 완료 시각, 접두사와 overall_export_metadata 객체의 존재를 개인 작업 기록에 남긴다. 권한·결제·버킷 위치 조건 때문에 실패하면 병합을 보류한다. 내보내기는 원본을 수정하지 않지만 읽기·저장 비용이 발생할 수 있다. 쓰기가 계속되는 동안 일반 관리형 내보내기는 시작 시점의 완전한 스냅샷을 보장하지 않는다. [Firestore 공식 내보내기 안내](https://firebase.google.com/docs/firestore/manage-data/export-import)
+- Auth 계정과 Storage의 외부 사진 파일은 Firestore 내보내기 범위 밖이다. 관리자 전용 암호화 저장소에 현재 두 계정의 UID 및 로그인 공급자 대응을 보관한다. 별도의 Auth 백업이 필요하면 관리자 기기에서 Firebase CLI의 auth:export를 사용하고 결과를 비밀 자격증명처럼 보관한다. 사진이 Storage URL이면 원본 버킷의 객체 백업·복원 지점도 확인한다. 운영 DB에 복원을 시험하지 않는다.
+- Firebase Console에서 현재 게시된 Firestore 규칙 원문을 별도 보관한다. Vercel에서는 현재 Production 배포 ID와 커밋, 운영 도메인, 환경변수의 이름과 대상만 기록한다. 서비스 계정 키와 Gemini 키를 복사해 작업 일지에 붙이지 않는다.
+
+### 2. 두 계정을 대조한다 (각자 기기, 관리자가 기록)
+
+1. 각자 평소 쓰던 기기의 기존 세션에서 온기 설정의 로그인 계정을 확인한다. 관리자는 Firebase Console → Authentication → Users에서 공급자와 이메일이 같은 항목의 User UID를 확인한다. 익명 계정 또는 이메일이 같은 후보가 여러 개면 해당 기기의 현재 Firebase 인증 UID를 직접 확인해야 한다. 브라우저 개발자 도구의 IndexedDB → firebaseLocalStorageDb에서 현재 앱의 firebase:authUser 항목 중 uid 필드만 기기에서 대조한다. 전체 항목에는 토큰이 포함될 수 있으므로 복사·공유하지 않는다. 세션 확인을 위해 로그아웃하거나 재가입하지 않는다.
+2. 각자가 작성 사실을 직접 확인할 수 있는 서로 다른 날짜의 일기 둘 이상을 고른다. 관리자가 Firestore → Data의 rooms → 해당 방 → diaries에서 해당 문서의 날짜와 authorId를 읽어 본인 기록과 대조한다. rooms 문서의 members에 그 authorId가 있는지, authMap의 본인 UID 항목이 같은 값인지도 확인한다. 두 작성자의 authorId는 서로 달라야 한다. 불일치하면 운영 문서를 고쳐 맞추지 않고 연결을 보류한다.
+3. **남자친구가 할 일**은 자신의 기기에서 기존 로그인 계정과 자신이 쓴 기록을 확인하고, 자신이 수신한 과거 일기 중 실제로 열었던 항목을 확인하는 것이다. 상대방 계정 비밀번호, Firebase 관리 권한, 서비스 계정 키는 필요하지 않다. 배포 후 자신의 AI 분석 동의와 실행도 본인이 선택한다.
+4. 관리자는 위 비공개 검토 목록에 수신자가 확인한 기록만 opened=true로 기록한다. 서버도 저장된 개봉 플래그 및 암호문 지문이 맞는지 검사한다. 기억이 불분명하면 false, 작성자를 확인할 수 없으면 목록에서 제외한다. 이전에 이미 허용한 기록을 취소할 때는 기존 확인 기록에 대한 접근도 철회해야 한다. 목록만 수정해 이미 내려받은 데이터를 회수할 수는 없다.
+
+### 3. 승인 후 단계적으로 적용한다 (프로젝트 관리자)
+
+1. 실제 게시 규칙을 PR 기준과 비교한다. 운영에만 있는 변경을 덮지 않도록 신규 emotionalAccess 규칙만 병합 검토한다. Vercel에서 운영 도메인에 연결된 프로젝트·Firebase 프로젝트·Git 저장소와 Production Branch를 대조한다.
+2. 두 서버 플래그와 두 NEXT_PUBLIC 플래그를 모두 false로 준비한다. 기존 서버용 GEMINI_API_KEY와 FIREBASE_SERVICE_ACCOUNT_JSON이 **Production** 대상에 있고 올바른 프로젝트인지 확인한다. 운영자의 비공개 검토 결과는 EMOTIONAL_MEMORIES_BINDING_JSON으로만 설정한다. 개인 테스트 키, Emulator 변수 및 운영 비밀을 일반 Preview 환경에 복제하지 않는다.
+3. 최종 승인 후 신규 규칙을 적용하고 PR을 병합한다. Vercel Git 통합은 병합 즉시 빌드를 시작할 수 있으므로 위 비활성 환경을 먼저 확인한다. 운영 도메인에서 기본 작성·열람 상태를 확인한 뒤 서버 두 플래그와 원하는 클라이언트 플래그를 true로 전환하고 새 Production 배포를 만든다. Vercel 환경변수 변경은 새 배포에서 반영되며 NEXT_PUBLIC 값은 빌드 시 고정된다. [Vercel 환경변수 안내](https://vercel.com/docs/environment-variables)
+4. 지정된 두 기기에서 설정 표시를 확인한 뒤 작성자 본인이 분석을 실행한다. 다른 방은 신규 설정·동기화가 기본 비활성이다. 새로운 기능을 점검하기 위해 운영 일기를 일괄 수정하거나 봉인을 임의 해제하지 않는다.
+5. 정보 노출이 의심되면 신규 하위 컬렉션에 대한 읽기·쓰기 허용부터 제거한다. Admin SDK는 Firestore 규칙을 우회하므로 서버 기능도 함께 중지한다. 이전 정상 배포를 운영 도메인에 복구하고 이후 배포용 환경변수도 비활성화한다. 데이터를 되돌릴 필요가 없으면 백업 복원은 실행하지 않는다.

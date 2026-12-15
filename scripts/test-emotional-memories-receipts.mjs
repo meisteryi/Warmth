@@ -208,6 +208,30 @@ for (const [type, proof] of [
   await assert.rejects(emotionalRequest(room,'mission',{diary:variantId,nonce,proof:'invalid'}));
   await emotionalRequest(room,'mission',{diary:variantId,nonce,proof});
 }
+await auth.updateCurrentUser(writer);
+const unconfirmed = id + '-unconfirmed';
+await setDoc(doc(db,'rooms',room,'diaries',unconfirmed),{...before,diaryId:unconfirmed,isWaxBroken:true});
+binding.reviewed.push({...binding.reviewed[0],diary:unconfirmed,opened:false});
+process.env.EMOTIONAL_MEMORIES_BINDING_JSON=JSON.stringify(binding);
+await emotionalRequest(room,'historical',{diary:unconfirmed});
+await auth.updateCurrentUser(recipient);
+await emotionalRequest(room,'prepare',{diary:unconfirmed});
+await assert.rejects(emotionalRequest(room,'begin',{diary:unconfirmed}));
+await assert.rejects(getDocFromServer(doc(db,'rooms',room,'emotionalAccess',unconfirmed,'emotions','current')));
+await assert.rejects(getDocFromServer(doc(db,'rooms',room,'emotionalAccess',unconfirmed,'highlights','example')));
+
+const otherRoom='345679';
+const otherMember=(await signInAnonymouslyAfterSignout()).uid;
+async function signInAnonymouslyAfterSignout() {
+  await signOut(auth);
+  return (await signInAnonymously(auth)).user;
+}
+await admin.doc('rooms/'+otherRoom).set({...(await root.get()).data(),roomId:otherRoom,roomCode:otherRoom,currentTurn:'w',authMap:{[otherMember]:'w'}});
+await assert.rejects(emotionalRequest(room,'capability'));
+await assert.rejects(emotionalRequest(otherRoom,'capability'));
+await saveDiaryToFirestore(otherRoom,{...diary,diaryId:id});
+assert.ok((await getDocFromServer(doc(db,'rooms',otherRoom,'diaries',id))).exists());
+assert.equal((await admin.doc('rooms/'+otherRoom+'/emotionalAccess/'+id).get()).exists,false);
 console.log(
   'PASS actual Firebase Auth, send, receipt registration, historical identity, consent, mission, opening, stale version denial.',
 );

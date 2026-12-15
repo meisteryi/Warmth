@@ -8,6 +8,7 @@
  * - NEXT_PUBLIC_MEMORY_BOOKSHELF_ENABLED=false 면 책장 버튼 자체가 없고 기존 화면과 같다.
  * - 책장 쪽에서 오류가 나면 이 영역만 접고 기존 유리병으로 돌아간다 (교환일기에는 영향 없음).
  */
+import { useEmotionalRoom } from '@/features/emotional-memories/useEmotionalRoom';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RoomData } from '@/types/diary';
 import type { JarItemStyle } from '@/features/memory-jar-3d/types';
@@ -146,7 +147,8 @@ function LiveBookshelf({ roomCode, roomData, userName, partnerName, lang, prefs,
   const [reading, setReading] = useState(false);
   const [showHighlights, setShowHighlights] = useState(false);
   const readingApi = useRef<BookshelfApi | null>(null);
-  const highlightsEnabled = process.env.NEXT_PUBLIC_SENTENCE_HIGHLIGHTS === 'true' && roomCode !== '777777';
+  const emotionalRoom = useEmotionalRoom(roomCode);
+  const highlightsEnabled = emotionalRoom && process.env.NEXT_PUBLIC_SENTENCE_HIGHLIGHTS === 'true' && roomCode !== '777777';
   const subscribeReadingHighlights = useCallback<NonNullable<BookshelfViewProps['subscribeReadingHighlights']>>(
     (book, apply) => watchReadingHighlights(roomCode, book, apply), [roomCode],
   );

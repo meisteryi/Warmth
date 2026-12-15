@@ -20,12 +20,25 @@ export async function emotionalRequest(room: string, action: string, fields: Rec
   return response.json();
 }
 
+let capability: {uid: string; room: string; until: number; allowed: Promise<boolean>} | undefined;
+
+export async function canUseEmotionalRoom(room: string) {
+  const uid = auth.currentUser?.uid;
+  if (!emotionalAccessEnabled || !uid || !/^\d{6}$/.test(room) || room === '777777') return false;
+  if (!capability || capability.room !== room || capability.uid !== uid || Date.now() >= capability.until) {
+    const allowed = emotionalRequest(room,'capability').then(result => result.enabled === true).catch(() => false);
+    capability = {uid, room, until:Date.now()+60_000, allowed};
+  }
+  return await capability.allowed && auth.currentUser?.uid === uid;
+}
+
 export async function registerSentDiary(
   room: string,
   diary: string,
   ciphertext: string,
   mission: { type: string; quizAnswer?: string | null },
 ) {
+  if (!(await canUseEmotionalRoom(room))) return;
   const bytes = await crypto.subtle.digest(
     'SHA-256',
     new TextEncoder().encode(JSON.stringify([ciphertext, mission.type, mission.quizAnswer ?? null])),

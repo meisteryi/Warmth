@@ -1,7 +1,8 @@
 'use client';
 
+import { useEmotionalRoom } from '@/features/emotional-memories/useEmotionalRoom';
 import { EmotionalAnalysisSettings } from '@/features/emotional-memories/EmotionalAnalysisSettings';
-import { emotionalAccessEnabled, confirmDiaryMission, confirmDiaryOpening } from '@/features/emotional-memories/client';
+import { confirmDiaryMission, confirmDiaryOpening } from '@/features/emotional-memories/client';
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import RoomHeader from '@/components/RoomHeader';
 import OnboardingView from '@/components/OnboardingView';
@@ -243,6 +244,7 @@ export default function HomePage() {
     }
     return '';
   }, [roomCode, roomData]);
+  const emotionalRoom = useEmotionalRoom(activeRoomCode);
 
   // 방 코드가 state에 동기화되지 않은 경우 즉시 동기화
   useEffect(() => {
@@ -1371,7 +1373,7 @@ export default function HomePage() {
     try {
       const targetRoomCode = activeRoomCode || roomCode;
       if (targetRoomCode) {
-        if (emotionalAccessEnabled && proof) void confirmDiaryMission(targetRoomCode, diary.diaryId, proof).catch(() => {});
+        if (emotionalRoom && proof) void confirmDiaryMission(targetRoomCode, diary.diaryId, proof).catch(() => {});
         await updateMissionInFirestore(targetRoomCode, diary.diaryId, submissionText);
       }
     } catch (e) {
@@ -1399,7 +1401,7 @@ export default function HomePage() {
       const targetRoomCode = activeRoomCode || roomCode;
       if (targetRoomCode) {
         const reveal = await unsealDiaryInFirestore(targetRoomCode, diary.diaryId);
-        if (emotionalAccessEnabled) void confirmDiaryOpening(targetRoomCode, diary.diaryId).catch(() => {});
+        if (emotionalRoom) void confirmDiaryOpening(targetRoomCode, diary.diaryId).catch(() => {});
         // 오늘의 질문: 이전에 봉인돼 있던 질문들이 함께 공개된 경우 안내
         if (reveal && reveal.carryOver.length > 0) {
           showToast(`🔓 ${getLiveCopy('ko').revealedWithCarry(reveal.carryOver.length)}`);
@@ -2093,7 +2095,7 @@ export default function HomePage() {
               onSignOutGoogle={handleSignOutGoogle}
               extraSection={activeRoomCode ? (
                 <>
-                  {process.env.NEXT_PUBLIC_COMPLEX_EMOTION_ORBS === 'true' && <EmotionalAnalysisSettings room={activeRoomCode} />}
+                  {emotionalRoom && process.env.NEXT_PUBLIC_COMPLEX_EMOTION_ORBS === 'true' && <EmotionalAnalysisSettings room={activeRoomCode} />}
                   <DailyQuestionSettings
                     roomCode={activeRoomCode}
                     roomData={roomData}
