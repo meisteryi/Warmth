@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { orbLook, type OrbLook } from './palette';
+import { emotionChannels, orbLook, type OrbLook } from './palette';
 import { dedupeRecords, sortForJar, type OrbRecord } from './records';
 import { OrbPhysics, type OrbBody } from './physics';
 import { createOrbUniforms, applyTuning, setBackdrop, type OrbBackdrop, type OrbUniforms } from './render/orbMaterial';
@@ -275,8 +275,20 @@ export class OrbJarController {
    */
   setRecords(input: OrbRecord[], frozenIds: string[] = []) {
     const records = sortForJar(dedupeRecords(input));
-    const sameSet = records.length === this.records.length && records.every((r, i) => r.id === this.records[i].id && r.mood === this.records[i].mood && r.sealed === this.records[i].sealed);
+    const sameSet = records.length === this.records.length && records.every((r, i) => {
+      const previous = this.records[i];
+      return r.id === previous.id && r.mood === previous.mood && r.sealed === previous.sealed &&
+        r.photoUrl === previous.photoUrl && JSON.stringify(r.photoUrls) === JSON.stringify(previous.photoUrls);
+    });
     if (sameSet) {
+      records.forEach((record, i) => {
+        const previous = this.records[i];
+        if (record.emotionStyle === previous.emotionStyle && JSON.stringify(record.emotions) === JSON.stringify(previous.emotions)) return;
+        const channels = emotionChannels(record.sealed ? undefined : record.emotions, record.emotionStyle);
+        this.looks[i].emotions = channels;
+        this.field.setEmotionChannels(i, channels);
+        if (i === this.sel) this.hero.setEmotionChannels(channels);
+      });
       this.records = records; // 제목 등 메타만 갱신
       return;
     }
@@ -301,7 +313,7 @@ export class OrbJarController {
       this.field = new OrbField(this.uniforms, cap);
       this.opts.jarGroup.add(this.field.mesh);
     }
-    this.looks = records.map((r) => orbLook(r.id, r.mood));
+    this.looks = records.map((r) => ({ ...orbLook(r.id, r.mood), emotions: emotionChannels(r.sealed ? undefined : r.emotions, r.emotionStyle) }));
     this.field.setLooks(this.looks, records.map((r) => r.sealed));
     for (const id of frozen) {
       const i = this.index.get(id);

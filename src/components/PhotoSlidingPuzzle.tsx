@@ -8,7 +8,7 @@ import { RotateCcw, CheckCircle2, Hand } from 'lucide-react';
 
 interface PhotoSlidingPuzzleProps {
   imageUrl?: string;
-  onSolve: () => void;
+  onSolve: (proof: string) => void;
   partnerName?: string;
   autoSolveTrigger?: number;
 }
@@ -23,6 +23,7 @@ export default function PhotoSlidingPuzzle({
 }: PhotoSlidingPuzzleProps) {
   // 타일 배열: 인덱스는 위치(0~8), 값은 원래 타일 번호 (0~7은 조각, 8은 빈 칸)
   const [tiles, setTiles] = useState<number[]>([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+  const transcript = useRef<{tiles:number[];moves:number[]}>({tiles:[],moves:[]});
   const [moves, setMoves] = useState(0);
   const [isSolved, setIsSolved] = useState(false);
 
@@ -62,6 +63,7 @@ export default function PhotoSlidingPuzzle({
       }
     }
 
+    transcript.current = {tiles:[...current],moves:[]};
     setTiles(current);
     setMoves(0);
     setIsSolved(false);
@@ -81,6 +83,7 @@ export default function PhotoSlidingPuzzle({
     soundEngine.playTileSlideSound();
     const newTiles = [...tiles];
     [newTiles[clickedIdx], newTiles[emptyIdx]] = [newTiles[emptyIdx], newTiles[clickedIdx]];
+    transcript.current.moves.push(clickedIdx);
     setTiles(newTiles);
     setMoves((m) => m + 1);
 
@@ -98,7 +101,7 @@ export default function PhotoSlidingPuzzle({
       });
 
       setTimeout(() => {
-        onSolve();
+        onSolve(JSON.stringify(transcript.current));
       }, 1200);
     }
   }, [tiles, onSolve]);
@@ -183,7 +186,7 @@ export default function PhotoSlidingPuzzle({
       origin: { y: 0.6 },
       colors: ['#6B1724', '#B8860B', '#FFFDF9'],
     });
-    setTimeout(() => onSolve(), 1200);
+    setTimeout(() => onSolve("assisted"), 1200);
   }, [onSolve]);
 
   // 외부 '도와줘!' 트리거 수신 시 자동 완성

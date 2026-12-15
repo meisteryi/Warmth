@@ -47,7 +47,7 @@ interface MissionModalProps {
   isOpen: boolean;
   onClose: () => void;
   mission: MissionData;
-  onPassMission: (submissionText: string) => void;
+  onPassMission: (submissionText: string, proof?: string) => void;
   diaryId?: string;
   diaryPhoto?: string;
   partnerName?: string;
@@ -155,20 +155,20 @@ export default function MissionModal({
   }, [isOpen, assignedMode, telepathyCooldownKey, telepathyCooldownUntil]);
 
   // 1. 사진 퍼즐 클리어
-  const handlePhotoPuzzleSolved = () => {
+  const handlePhotoPuzzleSolved = (proof:string) => {
     setIsSuccess(true);
     setTimeout(() => {
-      onPassMission(`🧩 ${partnerName}의 하루 사진 조각을 성공적으로 맞췄습니다!`);
+      onPassMission(`🧩 ${partnerName}의 하루 사진 조각을 성공적으로 맞췄습니다!`, proof);
       setIsSuccess(false);
       onClose();
     }, 1000);
   };
 
   // 2. 우표 퍼즐 클리어
-  const handleStampPuzzleSolved = () => {
+  const handleStampPuzzleSolved = (proof:string) => {
     setIsSuccess(true);
     setTimeout(() => {
-      onPassMission(`📮 찢어진 우표 조각 4개를 완벽하게 복원하고 소인을 찍었습니다!`);
+      onPassMission(`📮 찢어진 우표 조각 4개를 완벽하게 복원하고 소인을 찍었습니다!`, proof);
       setIsSuccess(false);
       onClose();
     }, 1000);
@@ -186,7 +186,7 @@ export default function MissionModal({
     });
 
     setTimeout(() => {
-      onPassMission(`💡 깜짝 퀴즈 정답 통과: "${displayAnswer}"`);
+      onPassMission(`💡 깜짝 퀴즈 정답 통과: "${displayAnswer}"`, quizAnswer);
       setIsSuccess(false);
       onClose();
     }, 1200);
@@ -219,7 +219,7 @@ export default function MissionModal({
       });
 
       setTimeout(() => {
-        onPassMission(`💞 이심전심 텔레파시 성공: "${chosenText}"`);
+        onPassMission(`💞 이심전심 텔레파시 성공: "${chosenText}"`, side);
         setIsSuccess(false);
         onClose();
       }, 1100);

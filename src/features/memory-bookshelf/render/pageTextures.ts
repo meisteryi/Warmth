@@ -6,7 +6,7 @@
  * - 사진이 늦게 오면 그 쪽만 다시 그린다
  */
 import * as THREE from 'three';
-import type { PaginatedBook } from '../reader/types';
+import type { PaginatedBook, TextHighlight } from '../reader/types';
 import type { BookDesign } from '../designs';
 import type { BookKind } from '../types';
 import { perfAcc, perfSpan } from '../perf';
@@ -144,6 +144,33 @@ export class PageTextures {
       const e = this.map.get(q);
       if (!e || e.tier < tier) this.schedule(q, tier);
     }
+  }
+
+  updateDiaryHighlights(diaryId: string, text: string, highlights: TextHighlight[]): number {
+    const pages = this.o.book.pages.filter((page) => page.recordIds.includes(diaryId));
+    const lines = pages.flatMap((page) => page.items.flatMap((item) =>
+      item.t === 'text' && item.role === 'body' && item.src?.rec === diaryId && item.src.start !== undefined
+        ? [{ page: page.index, item, start: item.src.start }] : []));
+    if (!lines.length || lines.some(({ item, start }) => text.slice(start, start + item.text.length) !== item.text) ||
+        lines.at(-1)!.start + lines.at(-1)!.item.text.length !== text.length) return 0;
+    const dirty = new Set<number>();
+    for (const { page, item, start } of lines) {
+      const marks = highlights.flatMap((mark) => {
+        const left = Math.max(0, mark.start - start);
+        const right = Math.min(item.text.length, mark.end - start);
+        return left < right ? [{ start: left, end: right, color: mark.color }] : [];
+      });
+      if (JSON.stringify(item.highlights ?? []) === JSON.stringify(marks)) continue;
+      item.highlights = marks.length ? marks : undefined;
+      dirty.add(page);
+    }
+    for (const page of dirty) {
+      const entry = this.map.get(page);
+      if (!entry) continue;
+      entry.stale = true;
+      this.schedule(page, entry.tier, true);
+    }
+    return dirty.size;
   }
 
   private schedule(q: number, tier: number, force = false) {

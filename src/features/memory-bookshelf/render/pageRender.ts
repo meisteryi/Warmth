@@ -6,6 +6,7 @@
  * - 디자인별 차이는 테두리·장식·강조색에만 주고, 본문 색과 크기는 모든 책이 같다.
  * - 사진은 흰 여백(매트)과 모서리 고정 띠를 둘러 인화해 붙인 느낌으로 그린다.
  */
+import { HIGHLIGHT_COLORS } from '../../emotional-memories/highlights';
 import type { BookDesign } from '../designs';
 import { FOIL_COLORS } from '../designs';
 import type { BookKind } from '../types';
@@ -757,6 +758,17 @@ export function renderPageCanvas(page: ReaderPage, th: PageTheme, o: RenderPageO
         // 작은 글씨는 자간을 살짝
         (ctx as Ctx & { letterSpacing?: string }).letterSpacing = `${(0.6 * k).toFixed(2)}px`;
       } else (ctx as Ctx & { letterSpacing?: string }).letterSpacing = '0px';
+      if (it.highlights) {
+        for (const { start, end, color } of it.highlights) {
+          const left = ctx.measureText(it.text.slice(0, start)).width;
+          const right = ctx.measureText(it.text.slice(0, end)).width;
+          ctx.fillStyle = HIGHLIGHT_COLORS[color];
+          ctx.beginPath();
+          ctx.roundRect(x * k + left, (it.y + s.lh / 2 - s.size * 0.18) * k, right - left, s.size * 0.6 * k, 3 * k);
+          ctx.fill();
+        }
+        ctx.fillStyle = toneColor(th, it.tone);
+      }
       ctx.fillText(it.text, x * k, (it.y + s.lh / 2) * k);
       if (it.role === 'link') {
         // 밑줄

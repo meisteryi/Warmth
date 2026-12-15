@@ -1,3 +1,4 @@
+import { emotionalAccessEnabled, registerSentDiary } from '@/features/emotional-memories/client';
 import { getDiaryDiscoveryKey } from '@/features/daily-discovery/schedule';
 import { DAILY_QUESTION_ENABLED } from '@/features/daily-discovery/flags';
 import { 
@@ -638,6 +639,9 @@ export async function saveDiaryToFirestore(
   });
 
   // 새 일기 작성 완료 시 캐시 무효화 (서재 즉시 갱신 보장)
+  if (emotionalAccessEnabled && roomCode !== '777777') {
+    void registerSentDiary(roomCode, diary.diaryId, encryptedDiary.content, encryptedDiary.mission).catch(() => {});
+  }
   invalidateRoomDiariesCache(roomCode);
 }
 

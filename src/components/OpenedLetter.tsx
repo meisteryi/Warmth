@@ -1,5 +1,6 @@
 'use client';
 
+import { useEmotionalRoom } from '@/features/emotional-memories/useEmotionalRoom';
 import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { DiaryData, DiaryReaction, sanitizeDiaryReaction, isDiaryWrittenByMe } from '@/types/diary';
@@ -10,6 +11,7 @@ import { updateDiaryReactionInFirestore, getOrCreateUserId, getOrFetchRoomSalt }
 import { decryptText } from '@/lib/crypto';
 import { soundEngine } from '@/lib/audio';
 import { forceScrollToTop } from '@/lib/scrollUtils';
+import { LiveHighlightedText } from '@/features/emotional-memories/LiveHighlightedText';
 import ReportModal from '@/components/ReportModal';
 
 interface OpenedLetterProps {
@@ -43,6 +45,7 @@ export default function OpenedLetter({
   const isAuthor = isDiaryWrittenByMe(diary, userName || '', currentUserId, partnerName);
 
   // 포스트잇 이모티콘 + 공백 포함 100자 코멘트 반응 상태 (해당 일기만의 독립된 반응 동기화)
+  const emotionalRoom = useEmotionalRoom(roomCode);
   const [currentReaction, setCurrentReaction] = useState<DiaryReaction | null>(() => {
     return sanitizeDiaryReaction(diary).reaction || null;
   });
@@ -490,7 +493,10 @@ export default function OpenedLetter({
               <div className={`my-6 font-serif-warm text-base sm:text-lg leading-relaxed whitespace-pre-line tracking-normal ${
                 theme === 'MIDNIGHT' ? 'text-[#F4EDE2]' : 'text-stone-800'
               }`}>
-                {diary.content}
+                {emotionalRoom && process.env.NEXT_PUBLIC_SENTENCE_HIGHLIGHTS === 'true' && roomCode && roomCode !== '777777' && diary.isWaxBroken
+                  ? <LiveHighlightedText key={roomCode + '/' + diary.diaryId} room={roomCode} diaryId={diary.diaryId}
+                    text={diary.content} canWrite={!isAuthor} partnerName={partnerName} />
+                  : diary.content}
               </div>
             </>
           )}

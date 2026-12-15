@@ -1,8 +1,9 @@
-'use client';
+﻿'use client';
 
 import React, { useEffect, useRef } from 'react';
 import type { OrbRecord } from '../records';
 import type { PhotoStatus } from '../OrbJarController';
+import { EMOTIONS } from '../../emotional-memories/emotions';
 import { MOOD_PALETTES } from '../palette';
 
 /**
@@ -83,6 +84,18 @@ export default function OrbMemoryCard({
             </p>
             <h3 className="mt-1.5 font-serif-warm font-bold text-[17px] leading-snug text-[#FFF7EC] break-keep line-clamp-2">{record.title}</h3>
             <p className="mt-1 text-[11px] text-[#F3E3CF]/70">{record.authorName}의 기록</p>
+            {!!record.emotions?.length && (
+              <div className="mt-2 text-[11px] text-[#F3E3CF]/85">
+                <p>이날의 마음</p>
+                <ul className="mt-1 flex flex-wrap justify-center gap-x-2 gap-y-1">
+                  {record.emotions.map(({ id }) => <li key={id} className="flex items-center gap-1">
+                    <span className="size-2 rounded-full" style={{ backgroundColor: EMOTIONS[id][1] }} />
+                    {EMOTIONS[id][0]}
+                  </li>)}
+                </ul>
+                <p className="mt-1">AI가 추정한 감정은 실제 마음과 다를 수 있어요.</p>
+              </div>
+            )}
             {photoStatus === 'fallback' && record.photoUrl && (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={record.photoUrl} alt="" className="mt-3 h-20 w-28 object-cover rounded-xl border border-white/25 shadow-lg" />
