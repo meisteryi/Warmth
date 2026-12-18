@@ -158,19 +158,49 @@ function ComposerBody({
   const fileRef = useRef<HTMLInputElement>(null);
   const photoTarget = useRef<string | null>(null);
   const first = useRef(true);
+  const onDraftChangeRef = useRef(onDraftChange);
+  const latestItemsRef = useRef(items);
+  const skipFlushRef = useRef(false);
 
-  // 초안 자동 저장 (입력 멈춘 뒤 0.4초)
+  useEffect(() => {
+    onDraftChangeRef.current = onDraftChange;
+  });
+
+  useEffect(() => {
+    latestItemsRef.current = items;
+  }, [items]);
+
+  // 초안 자동 저장 (입력 멈춘 뒤 250ms)
   useEffect(() => {
     if (first.current) {
       first.current = false;
       return;
     }
+    if (phase === 'SEALING') return;
     const t = window.setTimeout(() => {
-      onDraftChange(items);
+      onDraftChangeRef.current(latestItemsRef.current);
       setSavedTick((n) => n + 1);
-    }, 400);
+    }, 250);
     return () => window.clearTimeout(t);
-  }, [items, onDraftChange]);
+  }, [items, phase]);
+
+  // 닫기 / 백그라운드 전환 / 새로고침 시 마지막 입력까지 누락 없이 즉시 임시저장
+  useEffect(() => {
+    const flush = () => {
+      if (skipFlushRef.current) return;
+      onDraftChangeRef.current(latestItemsRef.current);
+    };
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', onVis);
+      flush();
+    };
+  }, []);
 
   const count = countGratitudeMoments(items);
   const photos = countGratitudePhotos(items);
@@ -213,6 +243,7 @@ function ComposerBody({
       setError(v.message ?? null);
       return;
     }
+    skipFlushRef.current = true;
     onDraftChange(items);
     setPhase('SEALING');
     soundEngine.playPaperRustle();

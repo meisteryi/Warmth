@@ -33,6 +33,7 @@ import QuestionArchive from '../components/QuestionArchive';
 import { resolveCoupleMembers, type CoupleMembers, type DailyQuestionDoc, type DailyQuestionStore, type QuestionPrefs } from '../store';
 import { getDailyQuestionStore } from '../firestore';
 import { syncDailyQuestionReminder } from '../reminder';
+import { clearDiscoveryDraft, loadDiscoveryDraft, saveDiscoveryDraft } from '../drafts';
 
 type RoomWithQuestion = RoomData & {
   memberInfo: Record<string, RoomData['memberInfo'][string] & { questionPrefs?: QuestionPrefs; lastActiveAt?: string }>;
@@ -187,14 +188,20 @@ function DailyQuestionHomeCardInner({
       if (!store || !members) return;
       try {
         const res = await store.submitAnswer(dateKey, members.myId, draft);
-        if (!res.ok) onToast?.(res.error ?? live.sealFailed);
-        else if (!draft) onToast?.(live.skipped);
+        if (!res.ok) {
+          if (draft) saveDiscoveryDraft(roomCode, dateKey, members.myId, draft);
+          onToast?.(res.error ?? live.sealFailed);
+        } else {
+          clearDiscoveryDraft(roomCode, dateKey, members.myId);
+          if (!draft) onToast?.(live.skipped);
+        }
       } catch (e) {
         console.warn('[DailyQuestion] submit failed:', e);
+        if (draft) saveDiscoveryDraft(roomCode, dateKey, members.myId, draft);
         onToast?.(live.sealFailed);
       }
     },
-    [store, members, onToast, live]
+    [roomCode, store, members, onToast, live]
   );
 
   if (!members || failed || assignFailed) return null;
@@ -226,6 +233,10 @@ function DailyQuestionHomeCardInner({
         dateKey={answerEntry?.day.dateKey ?? ''}
         question={answerEntry?.question ?? null}
         partnerName={partner.name}
+        initialDraft={answerEntry ? loadDiscoveryDraft(roomCode, answerEntry.day.dateKey, members.myId) : null}
+        onDraftChange={(draft) => {
+          if (answerEntry) saveDiscoveryDraft(roomCode, answerEntry.day.dateKey, members.myId, draft);
+        }}
         onClose={() => setAnswerKey(null)}
         onSeal={(draft) => {
           if (answerEntry) void handleSeal(answerEntry.day.dateKey, draft);

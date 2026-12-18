@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, ImagePlus, Link2, Trash2, Lock, Paperclip } from 'lucide-react';
 import type { DiscoveryAnswerDraft, DiscoveryPhoto, DiscoveryQuestion } from '../types';
@@ -17,6 +17,10 @@ interface DiscoveryAnswerSheetProps {
   dateKey: string;
   question: DiscoveryQuestion | null;
   partnerName: string;
+  /** 이전에 작성하던 임시저장 초안 (자동 복원용) */
+  initialDraft?: DiscoveryAnswerDraft | null;
+  /** 작성 중 변경사항 자동 임시저장 콜백 */
+  onDraftChange?: (draft: DiscoveryAnswerDraft) => void;
   onClose: () => void;
   /** 봉인 애니메이션이 끝난 뒤 호출 */
   onSeal: (draft: DiscoveryAnswerDraft) => void;
@@ -39,6 +43,8 @@ function SheetBody({
   dateKey,
   question,
   partnerName,
+  initialDraft,
+  onDraftChange,
   onClose,
   onSeal,
   onSkip,
@@ -46,14 +52,74 @@ function SheetBody({
   const { language } = useLanguage();
   const meta = DISCOVERY_CATEGORIES[question.category];
 
-  const [text, setText] = useState('');
-  const [photos, setPhotos] = useState<DiscoveryPhoto[]>([]);
-  const [showLink, setShowLink] = useState(false);
-  const [linkInput, setLinkInput] = useState('');
+  const [text, setText] = useState(() => initialDraft?.text ?? '');
+  const [photos, setPhotos] = useState<DiscoveryPhoto[]>(() => initialDraft?.photos ?? []);
+  const [showLink, setShowLink] = useState(() => Boolean(initialDraft?.link));
+  const [linkInput, setLinkInput] = useState(() => initialDraft?.link ?? '');
   const [error, setError] = useState('');
   const [isProcessingPhoto, setIsProcessingPhoto] = useState(false);
   const [phase, setPhase] = useState<Phase>('FORM');
+  const [savedNotice, setSavedNotice] = useState(() =>
+    Boolean(initialDraft && (initialDraft.text.trim() || initialDraft.photos.length > 0 || initialDraft.link))
+  );
   const photoInputRef = useRef<HTMLInputElement>(null);
+
+  const onDraftChangeRef = useRef(onDraftChange);
+  const latestDraftRef = useRef<DiscoveryAnswerDraft>({
+    text,
+    photos,
+    link: linkInput.trim() ? linkInput : null,
+  });
+  const skipFlushRef = useRef(false);
+  const isFirstRenderRef = useRef(true);
+
+  useEffect(() => {
+    onDraftChangeRef.current = onDraftChange;
+  });
+
+  useEffect(() => {
+    latestDraftRef.current = {
+      text,
+      photos,
+      link: linkInput.trim() ? linkInput : null,
+    };
+  }, [text, photos, linkInput]);
+
+  // 입력 멈춘 뒤 250ms 자동 임시저장
+  useEffect(() => {
+    if (isFirstRenderRef.current) {
+      isFirstRenderRef.current = false;
+      return;
+    }
+    if (phase === 'SEALING') return;
+    const t = window.setTimeout(() => {
+      onDraftChangeRef.current?.(latestDraftRef.current);
+      const hasContent =
+        latestDraftRef.current.text.trim().length > 0 ||
+        latestDraftRef.current.photos.length > 0 ||
+        Boolean(latestDraftRef.current.link);
+      setSavedNotice(hasContent);
+    }, 250);
+    return () => window.clearTimeout(t);
+  }, [text, photos, linkInput, phase]);
+
+  // 닫기 / 백그라운드 전환 / 새로고침 시 마지막 입력까지 누락 없이 즉시 임시저장
+  useEffect(() => {
+    const flush = () => {
+      if (skipFlushRef.current) return;
+      onDraftChangeRef.current?.(latestDraftRef.current);
+    };
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', onVis);
+      flush();
+    };
+  }, []);
 
   const handleFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -98,6 +164,7 @@ function SheetBody({
       setError(result.message || '답변을 확인해주세요.');
       return;
     }
+    skipFlushRef.current = true;
     setPhase('SEALING');
     soundEngine.playPaperRustle();
     window.setTimeout(() => soundEngine.playStampThudSound(), 620);
@@ -140,6 +207,11 @@ function SheetBody({
                     {meta.emoji} {getCategoryLabel(question.category, language)}
                   </span>
                   <span>{formatDiscoveryDateLabel(dateKey)}</span>
+                  {savedNotice && (
+                    <span className="text-[10.5px] text-emerald-700/90 font-sans-ui">
+                      · {language === 'en' ? 'Draft saved' : '임시저장됨'}
+                    </span>
+                  )}
                 </div>
                 <h2 className="mt-2 font-serif-warm font-bold text-stone-900 text-[17px] leading-snug break-keep">
                   {getQuestionText(question, language)}
@@ -276,7 +348,10 @@ function SheetBody({
                   </button>
                   <button
                     type="button"
-                    onClick={onSkip}
+                    onClick={() => {
+                      skipFlushRef.current = true;
+                      onSkip();
+                    }}
                     className="flex-1 py-2 rounded-lg bg-stone-700 hover:bg-stone-800 text-white text-xs font-semibold"
                   >
                     건너뛰기
