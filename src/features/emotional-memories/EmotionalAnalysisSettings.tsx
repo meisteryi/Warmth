@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 import { useState } from 'react';
 import { Sparkles, History, Loader2 } from 'lucide-react';
 import { soundEngine } from '@/lib/audio';
