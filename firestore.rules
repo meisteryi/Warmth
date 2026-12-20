@@ -472,7 +472,7 @@ service cloud.firestore {
       let receipt = get(access(room, id)).data;
       let source = get(diary(room, id)).data;
       let currentRoom = get(/databases/$(database)/documents/rooms/$(room)).data;
-      return request.auth != null && source.content == receipt.sourceCipher && source.authorId == receipt.authorId &&
+      return request.auth != null && source.content == receipt.sourceCipher && (source.authorId == receipt.authorId || ('sourceAuthorId' in receipt && receipt.sourceAuthorId is string && source.authorId == receipt.sourceAuthorId)) &&
         currentRoom.members.hasAll([receipt.authorId, receipt.recipientId]) &&
         currentRoom.authMap[request.auth.uid] == (request.auth.uid == receipt.authorUid ? receipt.authorId : receipt.recipientId) &&
         (get(access(room, id)).data.authorUid == request.auth.uid ||

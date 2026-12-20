@@ -52,7 +52,8 @@ export async function POST(request: Request) {
       receiptData?.recipientUid !== partner.uid ||
       !receiptData ||
       receiptData.authorUid !== caller.uid ||
-      member.authorId !== source.data()?.authorId ||
+      (source.data()?.authorId !== member.authorId &&
+        (!receiptData.sourceAuthorId || source.data()?.authorId !== receiptData.sourceAuthorId)) ||
       receiptData.cipherHash !== encryptedContentVersion(source) ||
       consent?.enabled !== true ||
       typeof consent.generation !== 'string' ||

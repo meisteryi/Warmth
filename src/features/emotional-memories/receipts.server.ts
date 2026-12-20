@@ -4,7 +4,13 @@ import { decryptText } from '@/lib/crypto';
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 type Member = { uid: string; authorId: string };
-type Reviewed = { diary: string; cipherHash: string; authorId: string; opened: boolean };
+type Reviewed = {
+  diary: string;
+  cipherHash: string;
+  authorId: string;
+  sourceAuthorId?: string;
+  opened: boolean;
+};
 type Binding = { room: string; members: Member[]; reviewed: Reviewed[] };
 
 /** Operator-confirmed deployment configuration. Never derive identity from mutable room metadata. */
@@ -50,7 +56,6 @@ export async function registerDiary(
     if (
       !d ||
       d.diaryId !== diary ||
-      d.authorId !== member.authorId ||
       !r.data()?.members?.includes(member.authorId) ||
       !r.data()?.members?.includes(partner.authorId) ||
       typeof salt !== 'string' ||
@@ -64,6 +69,9 @@ export async function registerDiary(
       (entry) =>
         entry.diary === diary && entry.authorId === member.authorId && entry.cipherHash === cipherHash,
     );
+    const expectedSourceAuthorId =
+      legacy && historical?.sourceAuthorId ? historical.sourceAuthorId : member.authorId;
+    if (d.authorId !== expectedSourceAuthorId) throw Error('denied');
     const sendHash = digest(JSON.stringify([d.content, d.mission?.type, d.mission?.quizAnswer ?? null]));
     if (legacy ? !historical : expectedHash !== sendHash) throw Error('denied');
     if (
@@ -87,6 +95,7 @@ export async function registerDiary(
       cipherHash,
       sourceCipher: d.content,
       authorId: member.authorId,
+      sourceAuthorId: d.authorId,
       recipientId: partner.authorId,
       contentVersion: digest(plain),
       legacyUnverified: legacy && !historical?.opened,
