@@ -84,6 +84,8 @@ export async function getOrFetchRoomSalt(roomCode: string): Promise<string | und
     return roomSaltCache.get(roomCode);
   }
   try {
+    // Phase 2 보안 규칙(request.auth != null) 하에서 초기 마운트 시 PERMISSION_DENIED 방지
+    await ensureFirebaseAuth();
     const roomRef = doc(db, 'rooms', roomCode);
     // 소켓 정체 시 무한 대기를 막는 3.5초 안전 타임아웃
     const timeoutPromise = new Promise<never>((_, reject) =>

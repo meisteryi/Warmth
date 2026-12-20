@@ -135,13 +135,26 @@ export async function decryptText(
     const ciphertext = base64ToBuffer(parts[3]);
     const key = await getEncryptionKey(roomCode, roomSalt);
 
-    const decryptedBuffer = await cryptoObj.subtle.decrypt(
-      { name: 'AES-GCM', iv: iv as unknown as BufferSource },
-      key,
-      ciphertext as unknown as BufferSource
-    );
-
-    return new TextDecoder().decode(decryptedBuffer);
+    try {
+      const decryptedBuffer = await cryptoObj.subtle.decrypt(
+        { name: 'AES-GCM', iv: iv as unknown as BufferSource },
+        key,
+        ciphertext as unknown as BufferSource
+      );
+      return new TextDecoder().decode(decryptedBuffer);
+    } catch (primaryErr) {
+      // 초기/세션 복원 경합으로 기본 솔트(E2EE_DEFAULT_SALT)로 암호화된 기존 답변 자동 복구 폴백
+      if (roomSalt) {
+        const fallbackKey = await getEncryptionKey(roomCode, undefined);
+        const fallbackBuffer = await cryptoObj.subtle.decrypt(
+          { name: 'AES-GCM', iv: iv as unknown as BufferSource },
+          fallbackKey,
+          ciphertext as unknown as BufferSource
+        );
+        return new TextDecoder().decode(fallbackBuffer);
+      }
+      throw primaryErr;
+    }
   } catch (error) {
     console.warn('E2EE decrypt notice (wrong room code or altered data):', error);
     return '[🔒 암호화된 편지 — 방 참여자만 확인 가능]';

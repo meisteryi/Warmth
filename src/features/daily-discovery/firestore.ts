@@ -12,14 +12,18 @@ const stores = new Map<string, Promise<DailyQuestionStore>>();
 export function getDailyQuestionStore(roomCode: string): Promise<DailyQuestionStore> {
   let p = stores.get(roomCode);
   if (!p) {
-    p = getOrFetchRoomSalt(roomCode).then((salt) =>
-      createDailyQuestionStore({
+    p = getOrFetchRoomSalt(roomCode).then((salt) => {
+      // roomSalt 조회에 일시 실패(인증 대기·네트워크 등)한 경우 undefined 솔트로 영구 캐시하지 않는다
+      if (!salt) {
+        stores.delete(roomCode);
+      }
+      return createDailyQuestionStore({
         db,
         roomCode,
         encrypt: (t) => encryptTextStrict(roomCode, t, salt),
         decrypt: (t) => decryptText(roomCode, t, salt),
-      })
-    );
+      });
+    });
     // 실패(네트워크 등) 시 다음 호출에서 다시 시도
     p.catch(() => stores.delete(roomCode));
     stores.set(roomCode, p);
