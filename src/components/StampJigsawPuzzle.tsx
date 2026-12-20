@@ -7,7 +7,7 @@ import confetti from 'canvas-confetti';
 import { RotateCcw, Stamp, Hand, Palette } from 'lucide-react';
 
 interface StampJigsawPuzzleProps {
-  onSolve: () => void;
+  onSolve: (proof: string) => void;
   partnerName?: string;
   photoUrl?: string;
   autoSolveTrigger?: number;
@@ -804,12 +804,14 @@ export default function StampJigsawPuzzle({
   const [isCompleted, setIsCompleted] = useState(false);
   const [stampKey, setStampKey] = useState(0);
 
+  const placements = useRef<{piece:number;distance:number;rotation:number}[]>([]);
   const boardRef = useRef<HTMLDivElement>(null);
   const targetSlotRefs = useRef<(HTMLDivElement | null)[]>([null, null, null, null]);
   const pieceRefs = useRef<(HTMLDivElement | null)[]>([null, null, null, null]);
 
   // 퍼즐 초기화 (새로운 무작위 찢김, 무작위 회전 각도, 새로운 무작위 우표 테마 생성)
   const initPuzzle = useCallback(() => {
+    placements.current = [];
     const data = generateTornPaths(STAMP_WIDTH, STAMP_HEIGHT);
     setTornData(data);
     setSnapped([false, false, false, false]);
@@ -879,18 +881,19 @@ export default function StampJigsawPuzzle({
     // 타겟 슬롯(거리 55px 이내)에 올려놓았고, 올바른 정방향(0도)을 맞췄을 때 결합!
     if (dist < 55 && isOrientationCorrect) {
       soundEngine.playTileSlideSound();
+      placements.current.push({piece:pieceIdx,distance:dist,rotation:rotations[pieceIdx]});
       const nextSnapped = [...snapped];
       nextSnapped[pieceIdx] = true;
       setSnapped(nextSnapped);
 
       if (nextSnapped.every((s) => s)) {
-        triggerSuccess();
+        triggerSuccess(JSON.stringify(placements.current));
       }
     }
   };
 
   // 4조각 모두 결합 완료 시 소인 타격 및 봉인 해제
-  const triggerSuccess = useCallback(() => {
+  const triggerSuccess = useCallback((proof:string) => {
     setIsCompleted(true);
 
     setTimeout(() => {
@@ -908,7 +911,7 @@ export default function StampJigsawPuzzle({
     }, 700);
 
     setTimeout(() => {
-      onSolve();
+      onSolve(proof);
     }, 1800);
   }, [currentTheme, onSolve]);
 
@@ -918,7 +921,7 @@ export default function StampJigsawPuzzle({
       queueMicrotask(() => {
         setRotations([0, 0, 0, 0]);
         setSnapped([true, true, true, true]);
-        triggerSuccess();
+        triggerSuccess("assisted");
       });
     }
   }, [autoSolveTrigger, isCompleted, triggerSuccess]);

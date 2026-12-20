@@ -6,7 +6,7 @@
  * - 원문은 줄바꿈 위치만 정하고 글자를 바꾸지 않는다 (각 줄에 원래 연결 문자를 기록 → 검증 시 복원 가능).
  * - 기록마다 새 쪽에서 시작하고, 이어지는 쪽에는 날짜·작성자 머리글을 단다.
  */
-import type { BookContent, ContentBlock, FontRole, PageItem, PaginatedBook, ReaderPage, ReaderPhoto, ReaderRecord, TocEntry, AuthorKey, InkTone } from './types';
+import type { BookContent, ContentBlock, FontRole, PageItem, PaginatedBook, ReaderPage, ReaderPhoto, ReaderRecord, TocEntry, AuthorKey, InkTone, TextHighlight } from './types';
 import { ROLE_SPECS, PAGE_MARGIN } from './fonts';
 import type { ReaderCopy } from './readerCopy';
 
@@ -196,8 +196,9 @@ export function paginateBook(book: BookContent, o: PaginateOptions): PaginatedBo
   };
 
   /** 여러 줄 글 (본문·항목·메모). 줄마다 쪽 넘김 */
-  const flowText = (text: string, role: FontRole, t: InkTone, indent: number, blk: number, src: boolean) => {
+  const flowText = (text: string, role: FontRole, t: InkTone, indent: number, blk: number, src: boolean, highlights?: TextHighlight[]) => {
     const paras = text.split('\n');
+    let offset = 0;
     const lh = LH(role);
     paras.forEach((para, pi) => {
       const lines = wrapText(para, cw - indent, role, measure);
@@ -205,10 +206,19 @@ export function paginateBook(book: BookContent, o: PaginateOptions): PaginatedBo
       const h = para === '' ? lh * 0.55 : lh;
       lines.forEach((l, li) => {
         if (!fits(h)) newPage(true);
-        add({ t: 'text', x: x0Of(page) + indent, y, w: cw - indent, text: l.text, role, align: 'left', tone: t, src: src && curRec ? { rec: curRec.id, blk, para: pi, join: li === 0 ? '' : l.join } : undefined });
+        offset += l.join.length;
+        const lineMarks = highlights?.flatMap(({ start, end, color }) => {
+          const left = Math.max(0, start - offset);
+          const right = Math.min(l.text.length, end - offset);
+          return left < right ? [{ start: left, end: right, color }] : [];
+        });
+        const start = offset;
+        offset += l.text.length;
+        add({ t: 'text', highlights: lineMarks?.length ? lineMarks : undefined, x: x0Of(page) + indent, y, w: cw - indent, text: l.text, role, align: 'left', tone: t, src: src && curRec ? { rec: curRec.id, blk, para: pi, join: li === 0 ? '' : l.join, start } : undefined });
         if (l.text.trim()) say(l.text);
         y += h;
       });
+      offset += 1;
       if (pi < paras.length - 1) y += lh * 0.12;
     });
   };
@@ -299,7 +309,7 @@ export function paginateBook(book: BookContent, o: PaginateOptions): PaginatedBo
         return;
       }
       case 'para':
-        flowText(b.text, 'body', 'ink', 0, bi, true);
+        flowText(b.text, 'body', 'ink', 0, bi, true, b.highlights);
         y += LH('body') * 0.4;
         return;
       case 'item': {

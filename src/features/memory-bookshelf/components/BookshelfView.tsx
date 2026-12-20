@@ -11,7 +11,7 @@ import { getShelfCopy, type ShelfLang } from '../copy';
 import type { BookshelfScene, SceneEvent, SceneOptions, SceneStats } from '../render/BookshelfScene';
 import { hapticFeedback } from '@/lib/haptics';
 import { soundEngine } from '@/lib/audio';
-import type { BookContent, ReaderPhoto } from '../reader/types';
+import type { BookContent, ReaderPhoto, TextHighlight } from '../reader/types';
 import { getReaderCopy } from '../reader/readerCopy';
 import type { ReadingState } from '../render/readingSession';
 import type { PreparedBook } from '../render/prepareReading';
@@ -45,6 +45,7 @@ export interface BookshelfApi {
   holdTurn: (dir: 1 | -1, theta: number, v0?: number) => boolean;
   releaseHold: () => void;
   setZoom: (z: number) => void;
+  updateDiaryHighlights: (diaryId: string, text: string, highlights: TextHighlight[]) => number;
   /** 테스트: 조판된 모든 쪽의 글자 (텍스처에 그려지는 내용과 같다) */
   readingTexts: () => string[];
 }
@@ -75,6 +76,7 @@ export interface BookshelfViewProps {
   onReadingPosition?: (bookId: string, page: number) => void;
   /** 펼쳐 읽기 화면에 들어가고 나올 때 (바깥 UI 를 잠시 숨기는 데 사용) */
   onReadingChange?: (reading: boolean) => void;
+  subscribeReadingHighlights?: (content: BookContent, apply: (id: string, text: string, marks: TextHighlight[]) => void) => (() => void);
 }
 
 function useReducedMotionPref(explicit?: boolean) {
@@ -420,6 +422,14 @@ export default function BookshelfView(p: BookshelfViewProps) {
     readerRef.current = reader;
   }, [reader]);
   const isReading = phase === 'reading';
+  const subscribeReadingHighlights = p.subscribeReadingHighlights;
+  useEffect(() => {
+    const session = sceneRef.current?.reading;
+    if (!isReading || !reader || !session || !subscribeReadingHighlights) return;
+    return subscribeReadingHighlights(reader.prepared.content, (id, text, marks) => {
+      session.textures.updateDiaryHighlights(id, text, marks);
+    });
+  }, [isReading, reader, subscribeReadingHighlights]);
   const onReadingChangeRef = useRef(p.onReadingChange);
   useEffect(() => {
     onReadingChangeRef.current = p.onReadingChange;
@@ -719,6 +729,7 @@ export default function BookshelfView(p: BookshelfViewProps) {
       holdTurn: (dir, theta, v0) => sceneRef.current?.reading?.holdTurn(dir, theta, v0) ?? false,
       releaseHold: () => sceneRef.current?.reading?.releaseHold(),
       setZoom: (z) => sceneRef.current?.reading?.setZoom(z),
+      updateDiaryHighlights: (id, text, highlights) => sceneRef.current?.reading?.textures.updateDiaryHighlights(id, text, highlights) ?? 0,
       readingTexts: () => readerRef.current?.prepared.book.pages.map((pg) => pg.items.map((it) => (it.t === 'text' ? it.text : it.t === 'photo' ? `[photo:${it.photo.src}]` : '')).join('\n')) ?? [],
     });
     return () => p.onApi?.(null);

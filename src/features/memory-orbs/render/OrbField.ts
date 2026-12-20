@@ -15,6 +15,7 @@ export class OrbField {
   private aColA: THREE.InstancedBufferAttribute;
   private aColB: THREE.InstancedBufferAttribute;
   private aColC: THREE.InstancedBufferAttribute;
+  private aEmotion: THREE.InstancedBufferAttribute;
   private aParams: THREE.InstancedBufferAttribute;
   private aState: THREE.InstancedBufferAttribute;
   /** 사진 썸네일 위치 (아틀라스 u0, v0, 너비, 높이) */
@@ -38,6 +39,7 @@ export class OrbField {
     this.aColA = mk(3);
     this.aColB = mk(3);
     this.aColC = mk(3);
+    this.aEmotion = mk(4);
     this.aParams = mk(4);
     this.aState = mk(4);
     this.aPhoto = mk(4);
@@ -45,6 +47,7 @@ export class OrbField {
     g.setAttribute('aColA', this.aColA);
     g.setAttribute('aColB', this.aColB);
     g.setAttribute('aColC', this.aColC);
+    g.setAttribute('aEmotion', this.aEmotion);
     g.setAttribute('aParams', this.aParams);
     g.setAttribute('aState', this.aState);
     g.setAttribute('aPhoto', this.aPhoto);
@@ -67,16 +70,22 @@ export class OrbField {
       this.aColA.setXYZ(i, l.colA[0], l.colA[1], l.colA[2]);
       this.aColB.setXYZ(i, l.colB[0], l.colB[1], l.colB[2]);
       this.aColC.setXYZ(i, l.colC[0], l.colC[1], l.colC[2]);
+      this.aEmotion.setXYZW(i, ...(l.emotions ?? [0, 0, 0, 0]));
       this.aParams.setXYZW(i, l.params[0], l.params[1], l.params[2], l.params[3]);
       this.aState.setXYZW(i, 0, 0, sealed[i] ? 1 : 0, 0);
       this.aPhoto.setXYZW(i, 0, 0, 0, 0);
     }
     this.count = n;
     this.mesh.count = n;
-    for (const a of [this.aSeed, this.aColA, this.aColB, this.aColC, this.aParams, this.aState, this.aPhoto]) {
+    for (const a of [this.aSeed, this.aColA, this.aColB, this.aColC, this.aEmotion, this.aParams, this.aState, this.aPhoto]) {
       a.clearUpdateRanges();
       a.needsUpdate = true;
     }
+  }
+
+  setEmotionChannels(i: number, channels: NonNullable<OrbLook['emotions']>): void {
+    this.aEmotion.setXYZW(i, ...channels);
+    this.aEmotion.needsUpdate = true;
   }
 
   setMatrix(i: number, m: THREE.Matrix4): void {

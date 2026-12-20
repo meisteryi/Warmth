@@ -1,5 +1,6 @@
 'use client';
 
+import { useEmotionalRoom } from '@/features/emotional-memories/useEmotionalRoom';
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { motion } from 'framer-motion';
 import { Shuffle, ChevronLeft, ChevronRight, ChevronDown, Calendar } from 'lucide-react';
@@ -7,6 +8,7 @@ import { DiaryData, WAX_COLORS, WEATHER_STAMPS, isDiaryWrittenByMe } from '@/typ
 import { getRoomDiariesFromFirestore, getCachedRoomDiaries, getOrCreateUserId } from '@/lib/roomService';
 import { WaxPieceData, JarItemStyle, getDefaultJarItemStyle } from './types';
 import { MemoryJarCanvas, MemoryJarCanvasHandle } from './MemoryJarCanvas';
+import { useLiveEmotionalOrbs } from '@/features/emotional-memories/useLiveEmotionalOrbs';
 import { memoryOrbAppOptions } from '@/features/memory-orbs/appOptions';
 import { hapticFeedback } from '@/lib/haptics';
 import { soundEngine } from '@/lib/audio';
@@ -671,6 +673,9 @@ export default function MemoryJarView({
   );
   // 기억구슬: 운영 설정(C3 확정값 · 기능 스위치 · 썸네일) + 탄생 장부 범위 = 방 코드
   const orbOptions = useMemo(() => memoryOrbAppOptions(roomCode), [roomCode]);
+  const emotionalRoom = useEmotionalRoom(roomCode);
+  const orbPieces = useLiveEmotionalOrbs(roomCode, waxPieces,
+    emotionalRoom && itemStyle === 'marble' && process.env.NEXT_PUBLIC_COMPLEX_EMOTION_ORBS === 'true');
 
   return (
     <motion.div
@@ -773,7 +778,7 @@ export default function MemoryJarView({
           <div className="w-full h-full min-h-[460px] relative flex items-center justify-center">
             <MemoryJarCanvas
               ref={jarCanvasRef}
-              pieces={waxPieces}
+              pieces={orbPieces}
               options={jarRenderOptions}
               orb={orbOptions}
               showInternalShakeButton={false}
