@@ -93,7 +93,6 @@ export default function OrbMemoryCard({
                     {EMOTIONS[id][0]}
                   </li>)}
                 </ul>
-                <p className="mt-1">AI가 추정한 감정은 실제 마음과 다를 수 있어요.</p>
               </div>
             )}
             {photoStatus === 'fallback' && record.photoUrl && (

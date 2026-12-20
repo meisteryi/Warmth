@@ -2,7 +2,7 @@
 
 import { useEmotionalRoom } from '@/features/emotional-memories/useEmotionalRoom';
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { motion } from 'framer-motion';
+import { motion, AnimatePresence } from 'framer-motion';
 import { Shuffle, ChevronLeft, ChevronRight, ChevronDown, Calendar } from 'lucide-react';
 import { DiaryData, WAX_COLORS, WEATHER_STAMPS, isDiaryWrittenByMe } from '@/types/diary';
 import { getRoomDiariesFromFirestore, getCachedRoomDiaries, getOrCreateUserId } from '@/lib/roomService';
@@ -809,53 +809,61 @@ export default function MemoryJarView({
 
           {/* 1. 상단 행: [이전 동그란 버튼] [중앙 날짜 타원] [다음 동그란 버튼] */}
           <div className="relative flex items-center gap-2.5">
-            {/* 연도와 월 선택 팝오버 (중앙 타원 클릭 시 표시) */}
-            {isPickerOpen && (
-              <div
-                ref={pickerRef}
-                className="absolute bottom-full mb-3 inset-x-0 mx-auto w-64 p-3 rounded-2xl bg-[#52131D]/95 border border-[#831D2D] shadow-2xl backdrop-blur-md text-amber-50 z-30 animate-fade-in"
-              >
-                <div className="flex items-center justify-between pb-2 mb-2 border-b border-amber-900/40 px-1">
-                  <div className="flex items-center gap-1.5 text-xs font-serif-warm font-bold text-amber-200">
-                    <Calendar className="w-3.5 h-3.5 text-amber-300" />
-                    <span>온기 병 선택</span>
+            {/* 연도와 월 선택 팝오버 (중앙 타원 클릭 시 표시 — 열림/닫힘 애니메이션) */}
+            <AnimatePresence>
+              {isPickerOpen && (
+                <motion.div
+                  key="jar-month-picker"
+                  ref={pickerRef}
+                  initial={{ opacity: 0, y: 12, scale: 0.94 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 10, scale: 0.94 }}
+                  transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                  style={{ transformOrigin: 'bottom center' }}
+                  className="absolute bottom-full mb-3 inset-x-0 mx-auto w-64 p-3 rounded-2xl bg-[#52131D]/95 border border-[#831D2D] shadow-2xl backdrop-blur-md text-amber-50 z-30"
+                >
+                  <div className="flex items-center justify-between pb-2 mb-2 border-b border-amber-900/40 px-1">
+                    <div className="flex items-center gap-1.5 text-xs font-serif-warm font-bold text-amber-200">
+                      <Calendar className="w-3.5 h-3.5 text-amber-300" />
+                      <span>온기 병 선택</span>
+                    </div>
+                    <span className="text-[10px] text-amber-300/70 font-sans-ui">
+                      {monthJars.length}개의 온기 달
+                    </span>
                   </div>
-                  <span className="text-[10px] text-amber-300/70 font-sans-ui">
-                    {monthJars.length}개의 온기 달
-                  </span>
-                </div>
-                <div className="max-h-48 overflow-y-auto space-y-1 pr-0.5 custom-scrollbar">
-                  {monthJars.map((jar, idx) => {
-                    const isSelected = idx === selectedMonthIndex;
-                    return (
-                      <button
-                        key={jar.key}
-                        type="button"
-                        onClick={() => handleSelectMonthDirectly(idx)}
-                        className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-serif-warm transition-all cursor-pointer ${
-                          isSelected
-                            ? 'bg-[#831D2D] text-amber-200 font-bold border border-amber-300/40 shadow-sm'
-                            : 'hover:bg-white/10 text-amber-100/90 hover:text-amber-50'
-                        }`}
-                      >
-                        <div className="flex items-center gap-1.5">
-                          <span className={isSelected ? 'text-amber-300 font-bold' : 'text-amber-400/40'}>•</span>
-                          <span>{jar.label}</span>
-                          {jar.isLatest && (
-                            <span className="text-[9.5px] px-1.5 py-0.2 rounded-full bg-emerald-950/80 text-emerald-300 border border-emerald-500/30">
-                              기록 중
-                            </span>
-                          )}
-                        </div>
-                        <span className="text-[10.5px] text-amber-200/60 font-sans-ui">
-                          {jar.diaries.length}편
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
+                  <div className="max-h-48 overflow-y-auto space-y-1 pr-0.5 custom-scrollbar">
+                    {monthJars.map((jar, idx) => {
+                      const isSelected = idx === selectedMonthIndex;
+                      return (
+                        <button
+                          key={jar.key}
+                          type="button"
+                          onClick={() => handleSelectMonthDirectly(idx)}
+                          className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-serif-warm transition-all cursor-pointer ${
+                            isSelected
+                              ? 'bg-[#831D2D] text-amber-200 font-bold border border-amber-300/40 shadow-sm'
+                              : 'hover:bg-white/10 text-amber-100/90 hover:text-amber-50'
+                          }`}
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <span className={isSelected ? 'text-amber-300 font-bold' : 'text-amber-400/40'}>•</span>
+                            <span>{jar.label}</span>
+                            {jar.isLatest && (
+                              <span className="text-[9.5px] px-1.5 py-0.2 rounded-full bg-emerald-950/80 text-emerald-300 border border-emerald-500/30">
+                                기록 중
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-[10.5px] text-amber-200/60 font-sans-ui">
+                            {jar.diaries.length}편
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             {/* 이전 달 화살표 동그란 버튼 */}
             <button
