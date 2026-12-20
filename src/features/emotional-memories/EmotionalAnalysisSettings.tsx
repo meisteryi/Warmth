@@ -1,106 +1,197 @@
 'use client';
-import { useState } from 'react';
-import { Sparkles, History, Loader2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Sparkles, History, Loader2, CheckCircle2 } from 'lucide-react';
 import { soundEngine } from '@/lib/audio';
 import { emotionalRequest } from './client';
 
 export function EmotionalAnalysisSettings({ room }: { room: string }) {
-  const [busy, setBusy] = useState(false);
-  const [busyMode, setBusyMode] = useState<'history' | 'enable' | 'disable' | null>(null);
+  const [consentOn, setConsentOn] = useState<boolean | null>(null);
+  const [toggling, setToggling] = useState(false);
+  const [runningHistory, setRunningHistory] = useState(false);
+  const [progress, setProgress] = useState<{ done: number; total: number; failed: number } | null>(null);
   const [status, setStatus] = useState('');
-  async function update(mode: 'history' | 'enable' | 'disable') {
-    setBusy(true);
-    setBusyMode(mode);
+
+  // 현재 내 감정 분석 켜짐/꺼짐 상태를 서버에서 로드
+  useEffect(() => {
+    let active = true;
+    emotionalRequest(room, 'consentStatus')
+      .then((res: { enabled?: boolean }) => {
+        if (active) setConsentOn(Boolean(res?.enabled));
+      })
+      .catch(() => {
+        if (active) setConsentOn(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [room]);
+
+  const busy = toggling || runningHistory;
+  const isOn = consentOn === true;
+
+  async function handleToggleConsent() {
+    if (busy) return;
+    const next = !isOn;
+    setToggling(true);
+    setConsentOn(next);
     soundEngine.playTileSlideSound();
     try {
-      await emotionalRequest(room, 'consent', { enabled: mode !== 'disable' });
-      if (mode !== 'history') {
-        setStatus(mode === 'enable' ? '새 일기 분석을 켰어요.' : '감정 분석을 껐어요.');
+      await emotionalRequest(room, 'consent', { enabled: next });
+      setStatus(next ? '새 일기 자동 감정 분석이 켜졌습니다.' : '새 일기 감정 분석이 꺼졌습니다.');
+    } catch {
+      setConsentOn(!next);
+      setStatus('설정을 저장하지 못했어요. 잠시 후 다시 시도해 주세요.');
+    } finally {
+      setToggling(false);
+    }
+  }
+
+  async function handleAnalyzeHistory() {
+    if (busy) return;
+    setRunningHistory(true);
+    setProgress(null);
+    setStatus('과거 일기 목록을 확인하는 중...');
+    soundEngine.playTileSlideSound();
+    try {
+      await emotionalRequest(room, 'consent', { enabled: true });
+      setConsentOn(true);
+      const { diaries }: { diaries: string[] } = await emotionalRequest(room, 'history');
+      if (!diaries.length) {
+        setStatus('작성자를 확인한 과거 일기가 아직 없어요.');
         return;
       }
-      const { diaries }: { diaries: string[] } = await emotionalRequest(room, 'history');
       let completed = 0;
       let failed = 0;
+      setProgress({ done: 0, total: diaries.length, failed: 0 });
       for (const [index, diary] of diaries.entries()) {
-        let status = 'failed';
+        let resultStatus = 'failed';
         try {
           await emotionalRequest(room, 'historical', { diary });
-          status = (await emotionalRequest(room, 'analyze', { diary })).status;
+          resultStatus = (await emotionalRequest(room, 'analyze', { diary })).status;
         } catch {
           /* A missing or stale record must not block the rest of the month. */
         }
-        if (status === 'pending') {
+        if (resultStatus === 'pending') {
+          setProgress({ done: completed, total: diaries.length, failed });
           setStatus(
             `${completed}/${diaries.length}편 완료 · 대기 중이에요. 잠시 후 다시 누르면 이어서 분석해요.`,
           );
           return;
         }
-        if (status === 'skipped' || status === 'completed') completed++;
+        if (resultStatus === 'skipped' || resultStatus === 'completed') completed++;
         else failed++;
-        setStatus(`${completed}/${diaries.length}편 완료${failed ? ' · 확인 필요 ' + failed + '편' : ''}`);
-        if (status !== 'skipped' && index + 1 < diaries.length)
+        setProgress({ done: completed, total: diaries.length, failed });
+        setStatus(`${completed}/${diaries.length}편 완료${failed ? ` · 확인 필요 ${failed}편` : ''}`);
+        if (resultStatus !== 'skipped' && index + 1 < diaries.length) {
           await new Promise((resolve) => setTimeout(resolve, 5100));
+        }
       }
-      if (!diaries.length) setStatus('작성자를 확인한 과거 일기가 아직 없어요.');
     } catch {
       setStatus('분석을 진행할 수 없어요. 계정 연결을 확인한 뒤 다시 시도해 주세요.');
     } finally {
-      setBusy(false);
-      setBusyMode(null);
+      setRunningHistory(false);
     }
   }
+
+  const isHistoryDone =
+    !runningHistory && progress !== null && progress.total > 0 && progress.done === progress.total && progress.failed === 0;
+  const progressPct =
+    progress && progress.total > 0 ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : 0;
+
   return (
     <section
       className="bg-[#FDFBF7] rounded-2xl border border-[#E8DFD3] shadow-2xs overflow-hidden divide-y divide-[#E8DFD3]/80"
       data-testid="emotional-analysis-settings"
     >
-      <div className="px-4 pt-3 pb-2 text-[11px] font-semibold tracking-wide text-stone-500">
-        기억구슬 감정 분석
+      <div className="px-4 pt-3 pb-2 flex items-center justify-between">
+        <span className="text-[11px] font-semibold tracking-wide text-stone-500">기억구슬 감정 분석</span>
+        {consentOn !== null && (
+          <span
+            className={`text-[10.5px] font-semibold px-2 py-0.5 rounded-full border ${
+              isOn
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                : 'bg-stone-100 text-stone-500 border-stone-200'
+            }`}
+          >
+            {isOn ? '켜짐' : '꺼짐'}
+          </span>
+        )}
       </div>
-      <div className="px-4 py-3.5 space-y-3">
+
+      {/* 1. 새 일기 자동 감정 분석 토글 (오늘의 질문·감사일기와 동일한 스위치 UX) */}
+      <div className="px-4 py-3.5 flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h3 className="flex items-center gap-2.5 text-sm font-medium text-stone-800">
             <Sparkles className="w-4 h-4 text-[#6B1724] shrink-0" />
-            <span>복합 감정 구슬 · AI 색감 분석</span>
+            <span>새 일기 자동 감정 분석</span>
           </h3>
           <p className="mt-1 pl-[26px] text-[11.5px] text-stone-500 leading-relaxed break-keep">
-            동의하면 내 일기 본문을 Google Gemini에 보내 구슬의 색을 정해요. 과거 일기 분석을 선택하면 새 일기
-            분석도 함께 켜져요.
+            켜 두면 내가 쓴 일기 본문을 Google Gemini에 보내 구슬의 색감에 반영해요.
           </p>
         </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={isOn}
+          aria-label="새 일기 자동 감정 분석"
+          disabled={busy || consentOn === null}
+          onClick={() => void handleToggleConsent()}
+          className={`relative w-11 h-6 rounded-full transition-colors shrink-0 cursor-pointer disabled:opacity-50 mt-0.5 ${
+            isOn ? 'bg-[#6B1724]' : 'bg-stone-300'
+          }`}
+        >
+          <span
+            className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${
+              isOn ? 'translate-x-5' : ''
+            }`}
+          />
+        </button>
+      </div>
 
-        <div className="pl-[26px] flex flex-wrap items-center gap-2">
+      {/* 2. 내 과거 일기 일괄 분석 */}
+      <div className="px-4 py-3.5 space-y-2.5">
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2.5 text-sm font-medium text-stone-800">
+              {isHistoryDone ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              ) : (
+                <History className="w-4 h-4 text-[#6B1724] shrink-0" />
+              )}
+              <span>내 과거 일기 모두 분석</span>
+            </div>
+            <p className="mt-0.5 pl-[26px] text-[11.5px] text-stone-500 leading-relaxed break-keep">
+              아직 분석되지 않은 과거 일기를 순서대로 분석해요. (자동 분석도 함께 켜짐)
+            </p>
+          </div>
           <button
             type="button"
             disabled={busy}
-            onClick={() => void update('enable')}
-            className="px-3 py-1.5 rounded-xl bg-[#6B1724] hover:bg-[#831F2E] text-white text-xs font-semibold shadow-xs active:scale-95 transition-all cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5"
+            onClick={() => void handleAnalyzeHistory()}
+            className={`px-3 py-1.5 rounded-xl text-xs font-semibold shrink-0 active:scale-95 transition-all cursor-pointer disabled:opacity-60 inline-flex items-center gap-1.5 whitespace-nowrap ${
+              isHistoryDone
+                ? 'bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800'
+                : 'bg-[#6B1724] hover:bg-[#831F2E] text-white shadow-xs'
+            }`}
           >
-            {busyMode === 'enable' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-            <span>새 일기 분석 켜기</span>
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void update('history')}
-            className="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100/80 border border-amber-300/80 text-amber-950 text-xs font-semibold active:scale-95 transition-all cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5"
-          >
-            {busyMode === 'history' ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-800" />
-            ) : (
-              <History className="w-3.5 h-3.5 text-amber-800" />
-            )}
-            <span>내 과거 일기 모두 분석</span>
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void update('disable')}
-            className="px-3 py-1.5 rounded-xl bg-stone-100 hover:bg-stone-200/80 border border-stone-200 text-stone-600 text-xs font-medium active:scale-95 transition-all cursor-pointer disabled:opacity-50"
-          >
-            분석 끄기
+            {runningHistory && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+            <span>{runningHistory ? '분석 중...' : isHistoryDone ? '분석 완료' : '분석 시작'}</span>
           </button>
         </div>
+
+        {/* 진행률 바 */}
+        {progress && progress.total > 0 && (
+          <div className="pl-[26px] space-y-1">
+            <div className="w-full h-1.5 rounded-full bg-[#ECE5D8] overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-[width] duration-300 ${
+                  isHistoryDone ? 'bg-emerald-600' : 'bg-[#6B1724]'
+                }`}
+                style={{ width: `${progressPct}%` }}
+              />
+            </div>
+          </div>
+        )}
 
         <p
           role="status"

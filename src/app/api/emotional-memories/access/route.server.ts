@@ -24,6 +24,13 @@ export async function POST(request: Request) {
     }
     if (body.action === 'capability') return Response.json({enabled:true}, {headers:{'Cache-Control':'private, no-store'}});
     const pref = room.collection('emotionalConsent').doc(caller.uid);
+    if (body.action === 'consentStatus') {
+      const snap = await pref.get();
+      return Response.json(
+        { enabled: snap.data()?.enabled === true },
+        { headers: { 'Cache-Control': 'private, no-store' } },
+      );
+    }
     if (body.action === 'consent' && typeof body.enabled === 'boolean') {
       await db.runTransaction(async (tx) => {
         const current = await tx.get(pref);
