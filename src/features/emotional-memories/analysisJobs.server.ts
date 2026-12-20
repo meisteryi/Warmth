@@ -3,7 +3,7 @@ import { FieldValue, type Firestore, type DocumentSnapshot } from 'firebase-admi
 import { encryptTextStrict } from '@/lib/crypto';
 import { analyzeDiaryIntensities, EMOTION_MODEL, INTENSITY_PROMPT_VERSION } from './analysis.server';
 
-const MAX_ATTEMPTS = 2;
+const MAX_ATTEMPTS = 5;
 const LEASE_MS = 30_000;
 const COOLDOWN_MS = 5_000;
 
@@ -59,10 +59,15 @@ export async function runDiaryIntensityJob(
         (input.diaryVersion && input.diaryVersion !== encryptedContentVersion(diaryDoc))) return 'superseded';
     const previous = current.data();
     const now = Date.now();
+    const currentDiaryVer = encryptedContentVersion(diaryDoc);
+    // 이미 같은 일기 본문에 대한 분석 결과(emotions/current)가 저장되어 있으면 재분석하지 않음
+    if (previousOutput.exists && (!previous?.diaryVersion || previous.diaryVersion === currentDiaryVer)) {
+      return 'skipped';
+    }
     if (previous?.state === 'pending' && previous.leaseUntil > now) return 'pending';
     const sameVersion = previous?.cacheKey === cacheKey;
     if (sameVersion && previous.state === 'completed') return 'skipped';
-    if (sameVersion && previous.attempts >= MAX_ATTEMPTS) return 'failed';
+    if (sameVersion && previous.state === 'failed' && previous.attempts >= MAX_ATTEMPTS) return 'failed';
     const day = new Date(now).toISOString().slice(0, 10);
     const rate = limit.data();
     const dailyCount = rate?.day === day ? rate.count : 0;

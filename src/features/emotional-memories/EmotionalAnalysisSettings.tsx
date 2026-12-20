@@ -55,15 +55,31 @@ export function EmotionalAnalysisSettings({ room }: { room: string }) {
     try {
       await emotionalRequest(room, 'consent', { enabled: true });
       setConsentOn(true);
-      const { diaries }: { diaries: string[] } = await emotionalRequest(room, 'history');
-      if (!diaries.length) {
+      const res: { diaries: string[]; total?: number; alreadyCompleted?: number } = await emotionalRequest(
+        room,
+        'history',
+      );
+      const pendingDiaries = Array.isArray(res.diaries) ? res.diaries : [];
+      const alreadyCompleted = typeof res.alreadyCompleted === 'number' ? res.alreadyCompleted : 0;
+      const total = typeof res.total === 'number' ? res.total : alreadyCompleted + pendingDiaries.length;
+      if (total === 0) {
         setStatus('작성자를 확인한 과거 일기가 아직 없어요.');
         return;
       }
-      let completed = 0;
+      if (pendingDiaries.length === 0) {
+        setProgress({ done: total, total, failed: 0 });
+        setStatus(`모든 과거 일기(${total}편)가 이미 분석 완료되었어요.`);
+        return;
+      }
+      let completed = alreadyCompleted;
       let failed = 0;
-      setProgress({ done: 0, total: diaries.length, failed: 0 });
-      for (const [index, diary] of diaries.entries()) {
+      setProgress({ done: completed, total, failed: 0 });
+      setStatus(
+        alreadyCompleted > 0
+          ? `이미 완료된 ${alreadyCompleted}편은 건너뛰고 남은 ${pendingDiaries.length}편만 분석해요...`
+          : `${pendingDiaries.length}편 분석을 시작해요...`,
+      );
+      for (const [index, diary] of pendingDiaries.entries()) {
         let resultStatus = 'failed';
         try {
           await emotionalRequest(room, 'historical', { diary });
@@ -72,17 +88,17 @@ export function EmotionalAnalysisSettings({ room }: { room: string }) {
           /* A missing or stale record must not block the rest of the month. */
         }
         if (resultStatus === 'pending') {
-          setProgress({ done: completed, total: diaries.length, failed });
+          setProgress({ done: completed, total, failed });
           setStatus(
-            `${completed}/${diaries.length}편 완료 · 대기 중이에요. 잠시 후 다시 누르면 이어서 분석해요.`,
+            `${completed}/${total}편 완료 · 대기 중이에요. 잠시 후 다시 누르면 남은 일기만 이어서 분석해요.`,
           );
           return;
         }
         if (resultStatus === 'skipped' || resultStatus === 'completed') completed++;
         else failed++;
-        setProgress({ done: completed, total: diaries.length, failed });
-        setStatus(`${completed}/${diaries.length}편 완료${failed ? ` · 확인 필요 ${failed}편` : ''}`);
-        if (resultStatus !== 'skipped' && index + 1 < diaries.length) {
+        setProgress({ done: completed, total, failed });
+        setStatus(`${completed}/${total}편 완료${failed ? ` · 실패 ${failed}편 (다시 누르면 실패분만 재시도)` : ''}`);
+        if (resultStatus !== 'skipped' && index + 1 < pendingDiaries.length) {
           await new Promise((resolve) => setTimeout(resolve, 5100));
         }
       }

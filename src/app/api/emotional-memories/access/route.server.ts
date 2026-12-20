@@ -38,8 +38,27 @@ export async function POST(request: Request) {
           tx.set(pref, { enabled: body.enabled, generation: randomUUID() });
       });
     } else if (body.action === 'history') {
+      const allIds = reviewed.filter((r) => r.authorId === member.authorId).map((r) => r.diary);
+      if (allIds.length === 0) {
+        return Response.json({ diaries: [], total: 0, alreadyCompleted: 0 });
+      }
+      const outputRefs = allIds.map((id) =>
+        room.collection('emotionalAccess').doc(id).collection('emotions').doc('current'),
+      );
+      const outputSnaps = await db.getAll(...outputRefs);
+      const pendingIds: string[] = [];
+      let alreadyCompleted = 0;
+      allIds.forEach((id, idx) => {
+        if (outputSnaps[idx]?.exists) {
+          alreadyCompleted++;
+        } else {
+          pendingIds.push(id);
+        }
+      });
       return Response.json({
-        diaries: reviewed.filter((r) => r.authorId === member.authorId).map((r) => r.diary),
+        diaries: pendingIds,
+        total: allIds.length,
+        alreadyCompleted,
       });
     } else {
       if (typeof body.diary !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(body.diary))
