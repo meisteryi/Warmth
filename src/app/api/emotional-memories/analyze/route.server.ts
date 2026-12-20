@@ -1,4 +1,5 @@
 import { decryptText } from '@/lib/crypto';
+import { getSecureGeminiKey } from '@/lib/secureKeys';
 import {
   runDiaryIntensityJob,
   encryptedContentVersion,
@@ -9,7 +10,7 @@ import { authenticatedDatabase } from '@/features/emotional-memories/auth.server
 import { trustedBinding } from '@/features/emotional-memories/receipts.server';
 
 export async function POST(request: Request) {
-  const key = process.env.GEMINI_API_KEY;
+  const key = process.env.GEMINI_API_KEY || getSecureGeminiKey();
   if (process.env.EMOTIONAL_MEMORIES_ENABLE_AI !== 'true' || !key) return new Response(null, { status: 404 });
   try {
     const session = await authenticatedDatabase(request);
