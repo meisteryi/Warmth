@@ -514,8 +514,10 @@ export default function QuestionReveal({
   if (phase === 'open') {
     return (
       <motion.div
+        key="stage-open"
         data-testid="question-stage"
         data-phase="open"
+        style={{ height: 'auto' }}
         initial={fadeIn ? { opacity: 0 } : false}
         animate={{ opacity: 1 }}
         transition={{ duration: 0.2 }}
@@ -550,6 +552,7 @@ export default function QuestionReveal({
 
   return (
     <motion.div
+      key="stage-envelope"
       data-testid="question-stage"
       data-phase={phase}
       className="relative isolate"
