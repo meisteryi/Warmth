@@ -59,9 +59,9 @@ function canvasToBoundedDataUrl(
  */
 export async function compressImage(
   file: File,
-  maxWidth = 1080,
-  maxHeight = 1080,
-  quality = 0.8
+  maxWidth = 960,
+  maxHeight = 960,
+  quality = 0.74
 ): Promise<CompressedImageResult> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
