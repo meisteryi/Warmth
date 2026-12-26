@@ -206,22 +206,26 @@ ${hasSpecificName ? `연인(${cleanPartner})에게 보낼 오늘의 교환일기
         return NextResponse.json({ error: '편지 내용이 너무 짧습니다.' }, { status: 400 });
       }
 
-      // 1) Gemini로 온기 화풍에 맞춘 감성 영문 프롬프트 초고속 생성 (1~2초 소요)
-      const promptInstruction = `당신은 아날로그 교환일기 '온기(Warmth)'의 감성 수채화 일러스트레이터입니다.
-아래 편지 본문을 읽고, 편지의 가장 따뜻하고 서정적인 장면이나 사물을 포착한 영문 이미지 생성 프롬프트를 1개 만들어주세요.
+      // 1) Gemini로 FLUX 네이티브 최적화 감성 일러스트 프롬프트 생성 (자연어 장면 묘사 + 고품질 아트 디렉션)
+      const promptInstruction = `You are a master art director writing an image generation prompt for the FLUX diffusion model, turning a personal Korean couple's diary entry into a breathtaking, gallery-quality illustration.
 
-[편지 본문]:
-${content.trim().slice(0, 1000)}
+[Diary Entry]:
+${content.trim().slice(0, 1200)}
 
-★ 핵심 스타일 및 규칙:
-1. 화풍: "warm nostalgic watercolor and colored pencil illustration, vintage storybook style, soft textured paper grain, gentle pastel and warm earth tones"
-2. 분위기: 은은하고 따뜻하며 아늑한 아날로그 감성
-3. 사생활 보호: 인물의 구체적인 얼굴 대신, 사물(찻잔, 편지, 창문, 식물 등)이나 뒷모습, 맞잡은 손 등 서정적인 분위기 위주로 묘사하세요.
-4. 금지어(매우 중요): 글자나 텍스트가 절대 그림에 들어가면 안 됩니다. 끝에 반드시 "no text, no letters, no typography, clean illustration"을 포함하세요.
-5. 출력 형식: 설명, 서론, 따옴표 없이 오직 완성된 영문 프롬프트 1문장만 출력하세요.`;
+Instructions:
+1. Extract ONE concrete, emotionally resonant visual scene, place, or still-life moment directly from the diary entry (e.g., two ceramic coffee cups on a rain-streaked cafe window table, a quiet evening street lit by warm shop lanterns, a sunlit wooden desk with a vase of flowers, two figures seen from behind walking under cherry blossoms or autumn trees). Never output generic placeholders if the diary mentions specific foods, places, weather, time of day, or objects—use them!
+2. Write a vivid, natural-language English prompt (55 to 85 words, 2-3 flowing sentences) in this exact order:
+   - Subject & setting: concrete foreground subject and cozy background details from the diary.
+   - Composition & lighting: cinematic framing, gentle depth of field, rich directional light (golden hour sunbeams, warm lamp glow, soft twilight, or rainy reflections) with luminous highlights and soft warm shadows.
+   - Art direction: lush hand-painted Studio Ghibli-inspired gouache and watercolor background art, delicate painterly brushwork, subtle fine paper texture, harmonious warm filmic palette, serene editorial illustration quality.
+3. Privacy & cleanliness: If people appear, show them only from behind, in soft silhouette, or holding hands—never close-up faces. Never mention words like "text", "letters", "words", "typography", "watermark", or "no ..." (FLUX renders words you negate; instead describe clean, unlabeled surfaces).
+4. Output ONLY the final English prompt as plain text—no markdown, no quotes, no preamble.`;
 
       const promptController = new AbortController();
-      const promptTimeout = setTimeout(() => promptController.abort(), 8000); // 8초 자체 타임아웃
+      const promptTimeout = setTimeout(() => promptController.abort(), 8500); // 8.5초 자체 타임아웃
+
+      const fallbackPrompt =
+        'A serene hand-painted gouache and watercolor illustration inspired by Studio Ghibli background art, showing two warm ceramic mugs resting on a sunlit wooden table beside an open window with sheer linen curtains swaying in a gentle breeze. Soft golden afternoon sunbeams cast luminous highlights and delicate shadows across the room, with lush painterly brushwork, subtle fine paper texture, cinematic depth of field, and a harmonious warm filmic palette.';
 
       try {
         const promptResponse = await fetch(geminiEndpoint, {
@@ -233,20 +237,28 @@ ${content.trim().slice(0, 1000)}
           },
           body: JSON.stringify({
             contents: [{ role: 'user', parts: [{ text: promptInstruction }] }],
-            generationConfig: { temperature: 0.7, maxOutputTokens: 200 },
+            generationConfig: { temperature: 0.75, maxOutputTokens: 400 },
           }),
         });
         clearTimeout(promptTimeout);
 
-        let refinedPrompt = 'A cozy watercolor illustration of a warm cup of tea by a sunlit wooden window, vintage storybook art, muted warm tones, no text, no letters';
+        let refinedPrompt = fallbackPrompt;
         if (promptResponse.ok) {
           const promptData = await promptResponse.json();
-          const rawText = promptData?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-          if (rawText) {
-            refinedPrompt = rawText.replace(/^["'「\s]+|["'」\s]+$/g, '').trim();
-            if (!refinedPrompt.toLowerCase().includes('no text')) {
-              refinedPrompt += ', no text, no letters';
-            }
+          const parts = promptData?.candidates?.[0]?.content?.parts;
+          const rawText = Array.isArray(parts)
+            ? parts
+                .filter((p: { thought?: boolean; text?: string }) => !p.thought && typeof p.text === 'string')
+                .map((p: { text?: string }) => p.text)
+                .join('')
+                .trim()
+            : '';
+          if (rawText && rawText.length >= 40) {
+            refinedPrompt = rawText
+              .replace(/^["'「\s]+|["'」\s]+$/g, '')
+              .replace(/\b(no text|no letters|no typography|no watermark)\b[,.]?\s*/gi, '')
+              .replace(/\s+/g, ' ')
+              .trim();
           }
         }
 
@@ -260,7 +272,7 @@ ${content.trim().slice(0, 1000)}
         console.warn('Gemini prompt generation timeout or error, returning fallback prompt:', promptErr);
         return NextResponse.json({
           success: true,
-          prompt: 'A cozy watercolor illustration of a warm cup of tea by a sunlit wooden window, vintage storybook art, muted warm tones, no text, no letters',
+          prompt: fallbackPrompt,
         });
       }
     } else {

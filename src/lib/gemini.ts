@@ -975,7 +975,8 @@ export async function generateMonthlyRecap(
 export async function generateLetterIllustration(content: string): Promise<{ dataUrl: string; prompt?: string } | null> {
   if (!content || content.trim().length < 5) return null;
 
-  let illustrationPrompt = 'A cozy watercolor illustration of warm moments, soft textured paper grain, gentle muted earth tones, no text, no letters';
+  let illustrationPrompt =
+    'A serene hand-painted gouache and watercolor illustration inspired by Studio Ghibli background art, showing two warm ceramic mugs beside a sunlit wooden window with sheer curtains swaying gently, luminous golden hour light, painterly brushwork, harmonious warm filmic palette.';
 
   // 1) 서버 프록시(/api/gemini)로 초고속(1.5초) 감성 프롬프트 획득
   try {
@@ -997,10 +998,10 @@ export async function generateLetterIllustration(content: string): Promise<{ dat
     console.warn('Server proxy illustration prompt notice, using fallback:', err);
   }
 
-  // 2) 브라우저에서 직접 Pollinations FLUX 고화질 이미지 호출 (Vercel 10초 타임아웃 0%)
+  // 2) 브라우저에서 직접 Pollinations FLUX 네이티브 고화질(1024x1024) 이미지 호출
   try {
     const randomSeed = Math.floor(Math.random() * 1000000);
-    const pollUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(illustrationPrompt)}?width=768&height=768&model=flux&nologo=true&seed=${randomSeed}`;
+    const pollUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(illustrationPrompt)}?width=1024&height=1024&model=flux&nologo=true&enhance=false&seed=${randomSeed}`;
 
     const res = await fetch(pollUrl);
     if (res.ok) {
