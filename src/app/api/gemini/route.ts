@@ -206,26 +206,26 @@ ${hasSpecificName ? `연인(${cleanPartner})에게 보낼 오늘의 교환일기
         return NextResponse.json({ error: '편지 내용이 너무 짧습니다.' }, { status: 400 });
       }
 
-      // 1) Gemini로 FLUX 네이티브 최적화 감성 일러스트 프롬프트 생성 (자연어 장면 묘사 + 고품질 아트 디렉션)
-      const promptInstruction = `You are a master art director writing an image generation prompt for the FLUX diffusion model, turning a personal Korean couple's diary entry into a breathtaking, gallery-quality illustration.
+      // 1) Gemini로 FLUX 네이티브 최적화 35mm 아날로그 필름 사진 프롬프트 생성
+      const promptInstruction = `You are an acclaimed analog film photographer writing an image generation prompt for the FLUX diffusion model, turning a personal Korean couple's diary entry into an authentic, deeply atmospheric 35mm film photograph.
 
 [Diary Entry]:
 ${content.trim().slice(0, 1200)}
 
 Instructions:
-1. Extract ONE concrete, emotionally resonant visual scene, place, or still-life moment directly from the diary entry (e.g., two ceramic coffee cups on a rain-streaked cafe window table, a quiet evening street lit by warm shop lanterns, a sunlit wooden desk with a vase of flowers, two figures seen from behind walking under cherry blossoms or autumn trees). Never output generic placeholders if the diary mentions specific foods, places, weather, time of day, or objects—use them!
+1. Extract ONE concrete, candid visual moment, object, or place directly from the diary entry (e.g., two ceramic coffee cups on a rain-streaked wooden cafe table, a quiet Korean alley at dusk with warm shop lights, a sunlit desk beside a sheer curtain, two people seen from behind walking down a tree-lined street). Always use specific foods, places, weather, time of day, or objects mentioned in the diary!
 2. Write a vivid, natural-language English prompt (55 to 85 words, 2-3 flowing sentences) in this exact order:
-   - Subject & setting: concrete foreground subject and cozy background details from the diary.
-   - Composition & lighting: cinematic framing, gentle depth of field, rich directional light (golden hour sunbeams, warm lamp glow, soft twilight, or rainy reflections) with luminous highlights and soft warm shadows.
-   - Art direction: lush hand-painted Studio Ghibli-inspired gouache and watercolor background art, delicate painterly brushwork, subtle fine paper texture, harmonious warm filmic palette, serene editorial illustration quality.
-3. Privacy & cleanliness: If people appear, show them only from behind, in soft silhouette, or holding hands—never close-up faces. Never mention words like "text", "letters", "words", "typography", "watermark", or "no ..." (FLUX renders words you negate; instead describe clean, unlabeled surfaces).
+   - Subject & candid moment: grounded real-life foreground subject and natural everyday background details from the diary.
+   - Camera & lighting: shot on 35mm film with a 50mm f/1.8 lens, natural candid framing, shallow depth of field with creamy bokeh, authentic directional natural light (golden-hour sunbeams, warm tungsten cafe glow, soft overcast window light, or rainy night street reflections).
+   - Film aesthetic: Kodak Portra 400 analog color palette, fine organic film grain, subtle warm halation around highlights, rich natural shadows, timeless intimate documentary photography feel.
+3. Privacy & cleanliness: If people appear, show them only from behind, in soft silhouette, or close-up of hands—never identifiable front faces. Never mention words like "text", "letters", "words", "typography", "watermark", or "no ..." (FLUX renders words you negate; instead describe clean, unbranded surfaces).
 4. Output ONLY the final English prompt as plain text—no markdown, no quotes, no preamble.`;
 
       const promptController = new AbortController();
       const promptTimeout = setTimeout(() => promptController.abort(), 8500); // 8.5초 자체 타임아웃
 
       const fallbackPrompt =
-        'A serene hand-painted gouache and watercolor illustration inspired by Studio Ghibli background art, showing two warm ceramic mugs resting on a sunlit wooden table beside an open window with sheer linen curtains swaying in a gentle breeze. Soft golden afternoon sunbeams cast luminous highlights and delicate shadows across the room, with lush painterly brushwork, subtle fine paper texture, cinematic depth of field, and a harmonious warm filmic palette.';
+        'A candid 35mm analog film photograph shot on Kodak Portra 400 with a 50mm f/1.8 lens, showing two warm ceramic mugs resting on a sunlit wooden table beside an open window with sheer linen curtains swaying in a gentle breeze. Soft golden afternoon sunbeams cast luminous highlights with subtle film halation and gentle shadows across the room, fine organic film grain, shallow depth of field, and an intimate timeless atmosphere.';
 
       try {
         const promptResponse = await fetch(geminiEndpoint, {

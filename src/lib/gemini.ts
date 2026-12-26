@@ -976,7 +976,7 @@ export async function generateLetterIllustration(content: string): Promise<{ dat
   if (!content || content.trim().length < 5) return null;
 
   let illustrationPrompt =
-    'A serene hand-painted gouache and watercolor illustration inspired by Studio Ghibli background art, showing two warm ceramic mugs beside a sunlit wooden window with sheer curtains swaying gently, luminous golden hour light, painterly brushwork, harmonious warm filmic palette.';
+    'A candid 35mm analog film photograph shot on Kodak Portra 400 with a 50mm f/1.8 lens, showing two warm ceramic mugs beside a sunlit wooden window with sheer curtains swaying gently, golden hour natural light, fine organic film grain, shallow depth of field, warm intimate mood.';
 
   // 1) 서버 프록시(/api/gemini)로 초고속(1.5초) 감성 프롬프트 획득
   try {
