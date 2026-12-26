@@ -386,6 +386,29 @@ export const DAILY_PROMPTS_POOL = [
   '오늘 하루 고생한 나 자신과 서로에게 건네고 싶은 다정한 위로 한 마디.',
 ];
 
+function extractCompletePromptFromResponse(
+  data: { candidates?: Array<{ finishReason?: string; content?: { parts?: Array<{ text?: string; thought?: boolean }> } }> } | null | undefined,
+  cleanName: string
+): string | null {
+  const candidate = data?.candidates?.[0];
+  if (!candidate) return null;
+  if (candidate.finishReason && candidate.finishReason !== 'STOP') return null;
+  const parts = candidate.content?.parts;
+  if (!Array.isArray(parts) || parts.length === 0) return null;
+  const joined = parts
+    .filter((p) => !p.thought && typeof p.text === 'string')
+    .map((p) => p.text)
+    .join('')
+    .trim();
+  if (!joined) return null;
+  const raw = joined.replace(/^["'“”「]+/, '').replace(/["'“”」]+$/, '').trim();
+  const sanitized = sanitizePromptText(raw, cleanName);
+  // 12~65자 + 문장이 중간에 끊기지 않고 정상 종결(?, ., ! 또는 한국어 서술/의문 종결어미)된 경우만 채택
+  if (sanitized.length < 12 || sanitized.length > 65) return null;
+  if (!/[?!.요까니어아지줘야네래가요나]$/.test(sanitized)) return null;
+  return sanitized;
+}
+
 export async function getRandomPrompt(
   partnerName?: string
 ): Promise<string> {
@@ -393,12 +416,9 @@ export async function getRandomPrompt(
 
   // 1) 서버 프록시 우선 시도 (보안 100%)
   const proxyData = await callGeminiProxy('randomPrompt', { partnerName: cleanName });
-  if (proxyData?.candidates?.[0]?.content?.parts?.[0]?.text) {
-    const raw = proxyData.candidates[0].content.parts[0].text.trim().replace(/^["'“”]/, '').replace(/["'“”]$/, '');
-    const sanitized = sanitizePromptText(raw, cleanName);
-    if (sanitized.length >= 6 && sanitized.length <= 60) {
-      return sanitized;
-    }
+  const proxyPrompt = extractCompletePromptFromResponse(proxyData, cleanName);
+  if (proxyPrompt) {
+    return proxyPrompt;
   }
 
   // 2) 클라이언트 직접 호출
@@ -423,8 +443,8 @@ export async function getRandomPrompt(
 1. 단순한 날씨, 계절, 퇴근길 같은 뻔한 주제에 국한되지 마세요. 연인 간의 추억, 사소한 취향, 깊은 속마음, 재미있는 상상, 미래 로망 등 다채로운 주제를 다루세요.
 2. 질문은 연인이 서로에게 따뜻하고 진솔하게 속마음을 털어놓을 수 있도록 다정하고 친근한 어투여야 합니다.
 3. [호칭 규칙]: ${nameInstruction}
-4. 질문은 45자 이내로 간결하고 시적으로 작성하세요.
-5. 설명, 안내문, 따옴표 없이 오직 질문 한 문장만 순수 텍스트로 응답하세요.`;
+4. 질문은 15자~45자 사이의 완성된 한 문장으로 작성하고, 반드시 물음표(?)나 마침표(.)로 문장을 끝맺으세요.
+5. 설명, 안내문, 따옴표 없이 오직 완성된 질문 한 문장만 순수 텍스트로 응답하세요.`;
 
       const res = await fetch(
         'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',
@@ -442,7 +462,8 @@ export async function getRandomPrompt(
               },
             ],
             generationConfig: {
-              temperature: 0.9,
+              temperature: 0.85,
+              maxOutputTokens: 256,
             },
           }),
         }
@@ -450,13 +471,9 @@ export async function getRandomPrompt(
 
       if (res.ok) {
         const data = await res.json();
-        const text = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-        if (text) {
-          const raw = text.replace(/^["'“”]/, '').replace(/["'“”]$/, '').trim();
-          const sanitized = sanitizePromptText(raw, cleanName);
-          if (sanitized.length >= 6 && sanitized.length <= 60) {
-            return sanitized;
-          }
+        const directPrompt = extractCompletePromptFromResponse(data, cleanName);
+        if (directPrompt) {
+          return directPrompt;
         }
       }
     } catch (e) {

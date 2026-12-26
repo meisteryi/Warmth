@@ -108,12 +108,12 @@ export async function POST(req: Request) {
 ${hasSpecificName ? `연인(${cleanPartner})에게 보낼 오늘의 교환일기 글감(질문/주제)을 딱 1개만 지어주세요.` : '연인에게 보낼 오늘의 교환일기 글감(질문/주제)을 딱 1개만 지어주세요.'}
 규칙:
 1. 연인 사이에 자연스럽게 속마음을 털어놓거나 사소한 취향을 나눌 수 있는 질문이어야 합니다.
-2. 질문은 45자 이내로 간결하고 시적으로 작성하세요.
+2. 질문은 15자~45자 사이의 완성된 한 문장으로 작성하고, 반드시 물음표(?)나 마침표(.)로 문장을 끝맺으세요.
 3. [호칭 규칙]: ${nameInstruction}
-4. 설명, 안내문, 따옴표 없이 오직 질문 한 문장만 순수 텍스트로 응답하세요.`;
+4. 설명, 안내문, 따옴표 없이 오직 완성된 질문 한 문장만 순수 텍스트로 응답하세요.`;
 
       contents = [{ role: 'user', parts: [{ text: promptInstruction }] }];
-      generationConfig = { temperature: 0.9 };
+      generationConfig = { temperature: 0.85, maxOutputTokens: 256 };
     } else if (action === 'temperature') {
       const { title, content, authorName, partnerName } = payload;
       const fullText = `${title || ''} ${content || ''}`.trim();
