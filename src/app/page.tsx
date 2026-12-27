@@ -56,7 +56,6 @@ import { isDiaryWrittenInCurrentCycle, getTimeUntilNextReset, ResetCountdownInfo
 import { soundEngine } from '@/lib/audio';
 import { motion, AnimatePresence } from 'framer-motion';
 import { LogOut } from 'lucide-react';
-import WarmthHanjaIcon from '@/components/WarmthHanjaIcon';
 import { forceScrollToTop } from '@/lib/scrollUtils';
 import {
   saveDiaryToFirestore,
@@ -1650,10 +1649,12 @@ export default function HomePage() {
         <div className="w-full h-8" />
         <div className="flex flex-col items-center text-center space-y-4">
           <div className="relative">
-            <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-[#6B1724] text-amber-100 flex items-center justify-center shadow-2xl shadow-[#6B1724]/25 border border-amber-300/30">
-              <WarmthHanjaIcon className="w-10 h-10 sm:w-12 sm:h-12 text-amber-100" />
-            </div>
-            <div className="absolute -inset-1.5 rounded-full border border-amber-800/15 pointer-events-none" />
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/icon-512.png"
+              alt="온기"
+              className="w-24 h-24 sm:w-28 sm:h-28 rounded-[24px] sm:rounded-[28px] object-cover shadow-xl shadow-stone-900/15 border border-[#E6DDD0]/80"
+            />
           </div>
           <div className="space-y-1.5 pt-1">
             <h1 className="font-serif-warm font-bold text-3xl sm:text-4xl text-stone-900 tracking-wider">
@@ -1717,10 +1718,12 @@ export default function HomePage() {
             <div className="w-full h-8" />
             <div className="flex flex-col items-center text-center space-y-4">
               <div className="relative">
-                <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-[#6B1724] text-amber-100 flex items-center justify-center shadow-2xl shadow-[#6B1724]/25 border border-amber-300/30">
-                  <WarmthHanjaIcon className="w-10 h-10 sm:w-12 sm:h-12 text-amber-100" />
-                </div>
-                <div className="absolute -inset-1.5 rounded-full border border-amber-800/15 pointer-events-none" />
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src="/icon-512.png"
+                  alt="온기"
+                  className="w-24 h-24 sm:w-28 sm:h-28 rounded-[24px] sm:rounded-[28px] object-cover shadow-xl shadow-stone-900/15 border border-[#E6DDD0]/80"
+                />
               </div>
               <div className="space-y-1.5 pt-1">
                 <h1 className="font-serif-warm font-bold text-3xl sm:text-4xl text-stone-900 tracking-wider">
