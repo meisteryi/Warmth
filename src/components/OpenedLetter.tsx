@@ -5,7 +5,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { DiaryData, DiaryReaction, sanitizeDiaryReaction, isDiaryWrittenByMe } from '@/types/diary';
 import { generateFallbackWarmth } from '@/lib/gemini';
-import { Feather, Calendar, Heart, MessageSquareQuote, PenLine, ThermometerSun, ThermometerSnowflake, X, Flag, ShieldAlert } from 'lucide-react';
+import { ArrowLeft, Feather, Calendar, Heart, MessageSquareQuote, Pencil, ThermometerSun, ThermometerSnowflake, X, Flag, ShieldAlert } from 'lucide-react';
 import { useLanguage } from '@/lib/i18n';
 import { updateDiaryReactionInFirestore, getOrCreateUserId, getOrFetchRoomSalt } from '@/lib/roomService';
 import { decryptText } from '@/lib/crypto';
@@ -319,8 +319,43 @@ export default function OpenedLetter({
       animate={{ opacity: 1, y: 0, scale: 1 }}
       exit={{ opacity: 0, y: 20, scale: 0.96 }}
       transition={{ duration: 0.4, ease: 'easeOut' }}
-      className="w-full max-w-2xl mx-auto px-4 py-6"
+      className="w-full max-w-2xl mx-auto px-4 pt-3 pb-[max(env(safe-area-inset-bottom,0px),1.5rem)]"
     >
+      {/* 상단 컴팩트 액션 바: 왼쪽 이전 화살표 / 오른쪽 답장 연필 아이콘 */}
+      <div className="flex items-center justify-between gap-2 mb-3">
+        {onResetView ? (
+          <button
+            type="button"
+            onClick={onResetView}
+            aria-label={t('opened.backHome')}
+            title={t('opened.backHome')}
+            className="w-9 h-9 rounded-full bg-white/95 hover:bg-stone-50 active:scale-95 text-stone-700 border border-[#E6DCD0] shadow-xs transition-all flex items-center justify-center cursor-pointer shrink-0"
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </button>
+        ) : (
+          <span />
+        )}
+
+        {(canWriteReply !== undefined ? canWriteReply : !isAuthor) ? (
+          <button
+            type="button"
+            onClick={onWriteReply}
+            aria-label={t('opened.replyBtn')}
+            title={t('opened.replyBtn')}
+            className="w-9 h-9 rounded-full bg-[#6B1724] hover:bg-[#831D2D] active:scale-95 text-amber-50 shadow-sm transition-all flex items-center justify-center cursor-pointer shrink-0"
+          >
+            <Pencil className="w-4 h-4" />
+          </button>
+        ) : (
+          <div className="px-3 py-1.5 rounded-full bg-amber-50 text-amber-900 border border-amber-200 font-serif-warm text-[11px] font-medium select-none shadow-2xs truncate max-w-[220px]">
+            {t('opened.waitingReply', {
+              name: partnerName || (isAuthor ? diary.recipientName : diary.authorName),
+            })}
+          </div>
+        )}
+      </div>
+
       {/* 양장 다이어리 내지 카드 (선택된 편지지 스킨 테마 적용) */}
       <div className={`relative rounded-2xl p-6 sm:p-10 shadow-2xl overflow-hidden transition-all ${
         theme === 'KRAFT'
@@ -724,35 +759,6 @@ export default function OpenedLetter({
       </div>
 
       {afterLetterSlot}
-
-      {/* 하단 턴 액션 버튼 (iOS 하단 제스처 여백 확보) */}
-      <div className="mt-8 mb-6 pb-[max(env(safe-area-inset-bottom,0px),1rem)] flex flex-col sm:flex-row items-center justify-center gap-3 sm:gap-4">
-        {onResetView && (
-          <button
-            onClick={onResetView}
-            className="w-full sm:w-auto px-6 py-3.5 rounded-full bg-white hover:bg-stone-50 active:scale-95 text-stone-700 font-serif-warm text-sm font-semibold border border-stone-300 shadow-sm transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
-          >
-            <span>{t('opened.backHome')}</span>
-          </button>
-        )}
-        {(canWriteReply !== undefined ? canWriteReply : !isAuthor) ? (
-          <button
-            onClick={onWriteReply}
-            className="w-full sm:w-auto px-8 py-3.5 rounded-full bg-[#6B1724] hover:bg-[#831D2D] active:scale-95 text-amber-50 font-serif-warm text-base font-semibold shadow-xl transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
-          >
-            <PenLine className="w-5 h-5 text-amber-200" />
-            <span>{t('opened.replyBtn')}</span>
-          </button>
-        ) : (
-          <div className="w-full sm:w-auto px-6 py-3.5 rounded-full bg-amber-50 text-amber-900 border border-amber-200 font-serif-warm text-sm font-medium flex items-center justify-center gap-2 select-none shadow-xs whitespace-nowrap">
-            <span className="truncate">
-              {t('opened.waitingReply', {
-                name: partnerName || (isAuthor ? diary.recipientName : diary.authorName),
-              })}
-            </span>
-          </div>
-        )}
-      </div>
 
       {/* =============================================================== */}
       {/* 포스트잇 반응 입력 모달 (이모티콘 하나 + 공백 포함 100자 이내 코멘트) */}
