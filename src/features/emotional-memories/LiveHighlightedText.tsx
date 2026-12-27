@@ -58,7 +58,15 @@ export function LiveHighlightedText({ room, diaryId, text, canWrite, partnerName
   return <>
     <HighlightedText diaryId={diaryId} text={text} viewerId={connection.uid} canHighlight={canWrite}
       highlights={connection.highlights} names={names}
-      onSave={(item) => { setSaveFailed(false); void connection.store.save('highlights', item.id, item).catch(() => setSaveFailed(true)); }}
+      onSave={async (item) => {
+        setSaveFailed(false);
+        try {
+          await connection.store.save('highlights', item.id, item);
+        } catch (err) {
+          setSaveFailed(true);
+          throw err;
+        }
+      }}
       onDelete={(id) => { setSaveFailed(false); void connection.store.remove('highlights', id).catch(() => setSaveFailed(true)); }} />
     {saveFailed && <p role="status">문장을 저장하지 못했어요. 다시 시도해 주세요.</p>}
   </>;

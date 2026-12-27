@@ -1,7 +1,8 @@
 'use client';
 
 import { createPortal } from 'react-dom';
-import { X } from 'lucide-react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { Check, X } from 'lucide-react';
 import { highlightToolbarPosition } from './highlightPosition';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createAnchor, HIGHLIGHT_COLORS, resolveHighlights, type DiaryHighlight, type HighlightColor } from './highlights';
@@ -20,7 +21,7 @@ interface Props {
   canHighlight: boolean;
   highlights: DiaryHighlight[];
   names: Record<string, string>;
-  onSave: (highlight: DiaryHighlight) => void;
+  onSave: (highlight: DiaryHighlight) => void | Promise<void>;
   onDelete: (id: string) => void;
 }
 
@@ -510,13 +511,26 @@ export function HighlightedText({ diaryId, text, viewerId, canHighlight, highlig
       </>}
     </div>, document.body)}
     {error && <p role="status">문장을 담지 못했어요. 다시 선택해 주세요.</p>}
-    {openedHighlights.length > 0 && <aside ref={asideRef} aria-label="문장 하이라이트" className="my-4 rounded-xl border border-stone-300 bg-[#fffaf1] p-4 text-sm text-[#292524] shadow-xs font-sans-ui">
-      <div className="flex items-center justify-between mb-1">
-        <span className="text-xs font-medium text-stone-500">마음에 담은 문장</span>
-        <button type="button" className="text-xs text-stone-500 hover:text-stone-800 underline cursor-pointer" onClick={() => setOpened([])}>닫기</button>
-      </div>
-      {openedHighlights.map((item) => <HighlightNote key={item.id} item={item} name={names[item.creatorId]} editable={item.creatorId === viewerId && canHighlight} onSave={onSave} onDelete={handleDelete} />)}
-    </aside>}
+    <AnimatePresence>
+      {openedHighlights.length > 0 && (
+        <motion.aside
+          key="highlight-note-card"
+          ref={asideRef}
+          aria-label="문장 하이라이트"
+          initial={{ opacity: 0, y: -8, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: -8, scale: 0.97 }}
+          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+          className="my-4 rounded-xl border border-stone-300 bg-[#fffaf1] p-4 text-sm text-[#292524] shadow-xs font-sans-ui origin-top"
+        >
+          <div className="flex items-center justify-between mb-1">
+            <span className="text-xs font-medium text-stone-500">마음에 담은 문장</span>
+            <button type="button" className="text-xs text-stone-500 hover:text-stone-800 underline cursor-pointer" onClick={() => setOpened([])}>닫기</button>
+          </div>
+          {openedHighlights.map((item) => <HighlightNote key={item.id} item={item} name={names[item.creatorId]} editable={item.creatorId === viewerId && canHighlight} onSave={onSave} onDelete={handleDelete} />)}
+        </motion.aside>
+      )}
+    </AnimatePresence>
   </>;
 }
 
@@ -524,22 +538,108 @@ function HighlightNote({ item, name, editable, onSave, onDelete }: {
   item: DiaryHighlight; name?: string; editable: boolean; onSave: Props['onSave']; onDelete: Props['onDelete'];
 }) {
   const [comment, setComment] = useState(item.comment ?? '');
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const savedTimer = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (savedTimer.current !== null) window.clearTimeout(savedTimer.current);
+  }, []);
+
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saveState === 'saving') return;
+    const form = new FormData(event.currentTarget);
+    setSaveState('saving');
+    if (savedTimer.current !== null) {
+      window.clearTimeout(savedTimer.current);
+      savedTimer.current = null;
+    }
+    try {
+      await onSave({
+        ...item,
+        color: form.get('color') as HighlightColor,
+        comment: comment.trim() || undefined,
+        updatedAt: new Date().toISOString(),
+      });
+      setSaveState('saved');
+      savedTimer.current = window.setTimeout(() => {
+        setSaveState('idle');
+        savedTimer.current = null;
+      }, 2200);
+    } catch {
+      setSaveState('error');
+    }
+  }
+
   return <section className="my-2 space-y-2 border-t border-stone-200/80 pt-2.5 first:border-t-0 first:pt-1">
     <p className="text-xs font-medium text-stone-600">{name ?? '상대방'} 님이 담은 문장</p>
     <blockquote className="border-l-3 pl-2.5 text-xs text-stone-700 font-serif-warm line-clamp-2" style={{ borderColor: HIGHLIGHT_COLORS[item.color] }}>
       {item.anchor.quote}
     </blockquote>
-    {editable ? <form className="grid gap-2" onSubmit={(event) => {
-      event.preventDefault();
-      const form = new FormData(event.currentTarget);
-      onSave({ ...item, color: form.get('color') as HighlightColor, comment: comment.trim() || undefined, updatedAt: new Date().toISOString() });
-    }}>
-      <select name="color" aria-label="형광펜 색상 수정" defaultValue={item.color} className="rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs">
+    {editable ? <form className="grid gap-2" onSubmit={(event) => void handleSubmit(event)}>
+      <select
+        name="color"
+        aria-label="형광펜 색상 수정"
+        defaultValue={item.color}
+        onChange={() => { if (saveState !== 'idle') setSaveState('idle'); }}
+        className="rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs"
+      >
         {Object.entries(labels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
       </select>
-      <input className="rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs" aria-label="코멘트" placeholder="짧은 코멘트 남기기" maxLength={200} value={comment} onChange={(event) => setComment(event.target.value)} />
+      <input
+        className="rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs"
+        aria-label="코멘트"
+        placeholder="짧은 코멘트 남기기"
+        maxLength={200}
+        value={comment}
+        onChange={(event) => {
+          setComment(event.target.value);
+          if (saveState !== 'idle') setSaveState('idle');
+        }}
+      />
       <div className="flex items-center justify-between pt-0.5">
-        <button type="submit" className="rounded-lg bg-stone-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-stone-700 cursor-pointer">저장</button>
+        <div className="flex items-center gap-2">
+          <button
+            type="submit"
+            disabled={saveState === 'saving'}
+            className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-medium text-white transition-colors cursor-pointer disabled:opacity-60 ${
+              saveState === 'saved'
+                ? 'bg-emerald-700 hover:bg-emerald-700'
+                : 'bg-stone-800 hover:bg-stone-700'
+            }`}
+          >
+            {saveState === 'saved' && <Check className="size-3.5" />}
+            <span>{saveState === 'saving' ? '저장 중…' : saveState === 'saved' ? '저장됨' : '저장'}</span>
+          </button>
+          <AnimatePresence mode="wait">
+            {saveState === 'saved' && (
+              <motion.span
+                key="saved-msg"
+                role="status"
+                initial={{ opacity: 0, x: -4 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.18 }}
+                className="text-xs font-medium text-emerald-700"
+              >
+                저장되었어요
+              </motion.span>
+            )}
+            {saveState === 'error' && (
+              <motion.span
+                key="error-msg"
+                role="status"
+                initial={{ opacity: 0, x: -4 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.18 }}
+                className="text-xs font-medium text-rose-600"
+              >
+                저장에 실패했어요
+              </motion.span>
+            )}
+          </AnimatePresence>
+        </div>
         <button type="button" onClick={() => onDelete(item.id)} className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-100 cursor-pointer">담기 취소</button>
       </div>
     </form> : item.comment && <p className="text-xs text-stone-700">{item.comment}</p>}
