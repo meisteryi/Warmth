@@ -1,10 +1,12 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { auth } from '@/lib/firebase';
+import { auth, db } from '@/lib/firebase';
+import { getOrFetchRoomSalt } from '@/lib/roomService';
 import type { DiaryData } from '@/types/diary';
 import { monthKeyOfIso } from '@/features/memory-bookshelf/month';
 import { HIGHLIGHT_COLORS, type DiaryHighlight } from './highlights';
+import { emotionalStore } from './store';
 import { watchDiaryAnnotations } from './watchReadingHighlights';
 
 type Page = { uid: string; highlights: DiaryHighlight[] };
@@ -21,6 +23,8 @@ export default function LiveHighlightCollection({ room, diaries, onClose, onRead
   const [direction, setDirection] = useState('new');
   const [recalled, setRecalled] = useState('');
   const [pages, setPages] = useState<Record<string, Page>>({});
+  const [removingId, setRemovingId] = useState<string | null>(null);
+  const [removeError, setRemoveError] = useState(false);
   const months = useMemo(() => [...new Set(diaries.filter((diary) => diary.isWaxBroken && diary.createdAt)
     .map((diary) => monthKeyOfIso(diary.createdAt)))].sort().reverse(), [diaries]);
   const currentMonth = months.includes(month) ? month : months[0];
@@ -29,6 +33,23 @@ export default function LiveHighlightCollection({ room, diaries, onClose, onRead
   useEffect(() => watchDiaryAnnotations(room, visible.map(({ diaryId }) => diaryId), (id, uid, highlights) => {
     setPages((old) => ({ ...old, [id]: { uid, highlights } }));
   }), [room, visible]);
+
+  async function handleRemove(diaryId: string, highlightId: string) {
+    const uid = auth.currentUser?.uid;
+    if (!uid || removingId) return;
+    setRemovingId(highlightId);
+    setRemoveError(false);
+    try {
+      const salt = await getOrFetchRoomSalt(room);
+      if (!salt) throw new Error('ROOM_SALT_MISSING');
+      await emotionalStore(db, { room, diary: diaryId, salt, userUid: uid }).remove('highlights', highlightId);
+      if (recalled === highlightId) setRecalled('');
+    } catch {
+      setRemoveError(true);
+    } finally {
+      setRemovingId(null);
+    }
+  }
 
   const term = search.trim().toLocaleLowerCase();
   const rows = visible.flatMap((diary) => {
@@ -61,12 +82,19 @@ export default function LiveHighlightCollection({ room, diaries, onClose, onRead
       <input type="search" className="min-w-0 rounded-md border border-stone-300 px-2" placeholder="문장 검색" aria-label="문장 검색" value={search} onChange={(event) => setSearch(event.target.value)} />
       <button type="button" className="underline" disabled={!rows.length} onClick={() => setRecalled(rows[Math.floor(Math.random() * rows.length)].item.id)}>지난 마음 꺼내보기</button>
     </div>
+    {removeError && <p role="status" className="text-xs text-rose-600">문장 담기 취소에 실패했어요. 다시 시도해 주세요.</p>}
     {!displayed.length && <p className="py-6 text-sm text-stone-500">담아 둔 문장이 여기에 모여요.</p>}
     {displayed.map(({ item, diary, mine }) => <article key={item.id} className="space-y-2 rounded-xl border border-stone-200 bg-white/65 p-4">
       <blockquote className="border-l-4 pl-3" style={{ borderColor: HIGHLIGHT_COLORS[item.color] }}>{item.anchor.quote}</blockquote>
       {item.comment && <p className="text-sm">{item.comment}</p>}
       <p className="text-xs text-stone-600">{diary.title} · {diary.authorName}님의 일기 · {mine ? '내가 담음' : '상대가 담음'} · {item.createdAt.slice(0, 10)}</p>
-      <button type="button" className="text-sm underline" onClick={() => onRead(diary.diaryId, currentMonth)}>책에서 읽기</button>
+      <div className="flex items-center justify-between pt-0.5">
+        <button type="button" className="text-sm underline cursor-pointer" onClick={() => onRead(diary.diaryId, currentMonth)}>책에서 읽기</button>
+        {mine && <button type="button" disabled={removingId === item.id} onClick={() => void handleRemove(diary.diaryId, item.id)}
+          className="text-xs text-rose-600 hover:text-rose-800 underline cursor-pointer disabled:opacity-50">
+          {removingId === item.id ? '취소 중…' : '담기 취소'}
+        </button>}
+      </div>
     </article>)}
   </section>;
 }
