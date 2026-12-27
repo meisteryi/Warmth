@@ -37,7 +37,8 @@ import {
   MessageSquareQuote,
   Camera,
   TrendingUp,
-  Loader2
+  Loader2,
+  Search
 } from 'lucide-react';
 import { soundEngine } from '@/lib/audio';
 import { useLanguage } from '@/lib/i18n';
@@ -182,9 +183,10 @@ export default function ArchiveModal({
   const [isGeneratingRecap, setIsGeneratingRecap] = useState(false);
   const [isSavingRecapImage, setIsSavingRecapImage] = useState(false);
 
-  // [요구사항] 10개씩 페이지네이션 및 달력 인터페이스 상태
+  // [요구사항] 10개씩 페이지네이션 및 달력/키워드 검색 상태
   const PAGE_SIZE = 10;
   const [currentPage, setCurrentPage] = useState(1);
+  const [searchQuery, setSearchQuery] = useState('');
   const [selectedDateFilter, setSelectedDateFilter] = useState<string | null>(null);
   const [isCalendarOpen, setIsCalendarOpen] = useState(false);
   const [calendarYear, setCalendarYear] = useState<number>(() => new Date().getFullYear());
@@ -713,17 +715,44 @@ export default function ArchiveModal({
     });
   }, [diaries, currentUserName, partnerName]);
 
-  // 날짜 필터가 적용된 일기 목록 (동일 날짜 내 작성자 교차 정렬 유지)
+  // 날짜 필터 및 키워드 검색이 적용된 일기 목록 (동일 날짜 내 작성자 교차 정렬 유지)
+  const searchTerms = useMemo(() => {
+    const trimmed = searchQuery.trim().toLocaleLowerCase();
+    return trimmed ? trimmed.split(/\s+/).filter(Boolean) : [];
+  }, [searchQuery]);
+
   const filteredDiaries = useMemo(() => {
-    if (!selectedDateFilter) return sortedDiaries;
     const myUid = typeof window !== 'undefined' ? getOrCreateUserId() : '';
-    const dateFiltered = diaries.filter((d) => getDiaryLocalDateKey(d.createdAt) === selectedDateFilter);
-    return sortDiariesWithAlternatingAuthors(dateFiltered, {
-      currentUserName,
-      myUid,
-      partnerName,
+    let base = sortedDiaries;
+
+    if (selectedDateFilter) {
+      const dateFiltered = diaries.filter((d) => getDiaryLocalDateKey(d.createdAt) === selectedDateFilter);
+      base = sortDiariesWithAlternatingAuthors(dateFiltered, {
+        currentUserName,
+        myUid,
+        partnerName,
+      });
+    }
+
+    if (searchTerms.length === 0) return base;
+
+    return base.filter((d) => {
+      const isMine = isDiaryWrittenByMe(d, currentUserName, myUid, partnerName);
+      // 상대방이 보낸 미개봉 비밀 편지는 검색 대상에서 제외 (스포일러·마스킹 문구 매칭 방지)
+      if (!isMine && !d.isWaxBroken) return false;
+
+      const warmth = (d.warmthScore && typeof d.warmthScore.temperature === 'number')
+        ? d.warmthScore
+        : generateFallbackWarmth(d.title, d.content);
+      const haystack = [
+        d.title || '',
+        d.content || '',
+        ...(warmth?.keywords || []),
+      ].join('\n').toLocaleLowerCase();
+
+      return searchTerms.every((term) => haystack.includes(term));
     });
-  }, [diaries, sortedDiaries, selectedDateFilter, currentUserName, partnerName]);
+  }, [diaries, sortedDiaries, selectedDateFilter, searchTerms, currentUserName, partnerName]);
 
   // 총 페이지 수 (10개씩)
   const totalPages = Math.max(1, Math.ceil(filteredDiaries.length / PAGE_SIZE));
@@ -922,6 +951,42 @@ export default function ArchiveModal({
       {/* 탭 1: 일기 목록 영역 */}
       {activeTab === 'LIST' && (
         <div ref={listContainerRef} className={isInlineView ? 'flex-1 space-y-3 pb-4' : 'flex-1 overflow-y-auto p-4 sm:p-6 space-y-3'}>
+          {/* 일기 키워드 검색바 (제목 + 본문 + 키워드) */}
+          {diaries.length > 0 && (
+            <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-2xl bg-white border border-[#E8DFD3] focus-within:border-[#6B1724]/50 focus-within:ring-2 focus-within:ring-[#6B1724]/10 shadow-2xs transition-all no-print">
+              <Search className="w-4 h-4 text-stone-400 shrink-0" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setCurrentPage(1);
+                }}
+                placeholder={language === 'en' ? 'Search by title, content, or keywords...' : '제목, 본문, 키워드로 일기 검색...'}
+                aria-label={language === 'en' ? 'Search diaries' : '일기 검색'}
+                className="flex-1 min-w-0 bg-transparent text-xs sm:text-sm font-sans-ui text-stone-800 placeholder:text-stone-400 focus:outline-none"
+              />
+              {searchTerms.length > 0 && (
+                <span className="text-[11px] font-sans-ui font-medium text-[#6B1724] bg-amber-50 border border-amber-200/80 px-2 py-0.5 rounded-full whitespace-nowrap shrink-0">
+                  {language === 'en' ? `${filteredDiaries.length}` : `${filteredDiaries.length}편`}
+                </span>
+              )}
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setCurrentPage(1);
+                  }}
+                  aria-label={language === 'en' ? 'Clear search' : '검색어 지우기'}
+                  className="p-1 rounded-full text-stone-400 hover:text-stone-700 hover:bg-stone-100 transition-colors cursor-pointer shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          )}
+
           {/* 날짜 필터 활성화 시 안내 배너 */}
           {selectedDateFilter && (
             <div className="flex items-center justify-between gap-2 p-2.5 sm:p-3 rounded-2xl bg-amber-100/90 border border-amber-300 text-stone-800 text-xs font-serif-warm shadow-2xs no-print whitespace-nowrap overflow-x-auto no-scrollbar">
@@ -981,6 +1046,32 @@ export default function ArchiveModal({
               <p className="text-xs text-stone-500 max-w-sm mx-auto leading-relaxed">
                 {t('archive.emptySub')}
               </p>
+            </div>
+          ) : searchTerms.length > 0 && filteredDiaries.length === 0 ? (
+            <div className="py-16 px-4 text-center">
+              <div className="w-16 h-16 rounded-full bg-amber-100/70 text-[#6B1724] flex items-center justify-center mx-auto mb-3 shadow-inner">
+                <Search className="w-7 h-7 opacity-80" />
+              </div>
+              <h3 className="font-serif-warm font-bold text-stone-800 text-base mb-1">
+                {language === 'en' ? 'No matching letters found' : '검색 결과가 없습니다'}
+              </h3>
+              <p className="text-xs text-stone-500 max-w-sm mx-auto leading-relaxed mb-4">
+                {language === 'en'
+                  ? 'Try another keyword or clear your filters.'
+                  : `'${searchQuery.trim()}'에 해당하는 일기를 찾지 못했어요. 다른 키워드로 검색해보세요.`}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setSelectedDateFilter(null);
+                  setCurrentPage(1);
+                  soundEngine.playTileSlideSound();
+                }}
+                className="px-4 py-2 bg-[#6B1724] text-white rounded-xl text-xs font-serif-warm font-semibold shadow hover:bg-[#851E2E] transition-all cursor-pointer"
+              >
+                {language === 'en' ? 'Reset Search' : '검색 초기화'}
+              </button>
             </div>
           ) : selectedDateFilter && filteredDiaries.length === 0 ? (
             <div className="py-16 px-4 text-center">
@@ -1137,19 +1228,37 @@ export default function ArchiveModal({
                   </h3>
 
                   <p className="text-xs text-stone-600 line-clamp-2 leading-relaxed font-serif-warm">
-                    {item.content}
+                    {(() => {
+                      const content = item.content || '';
+                      if (searchTerms.length === 0) return content;
+                      const lower = content.toLocaleLowerCase();
+                      const matchIdx = searchTerms
+                        .map((term) => lower.indexOf(term))
+                        .filter((idx) => idx >= 0)
+                        .sort((a, b) => a - b)[0];
+                      if (matchIdx === undefined || matchIdx < 40) return content;
+                      const snippetStart = Math.max(0, matchIdx - 24);
+                      return `…${content.slice(snippetStart)}`;
+                    })()}
                   </p>
 
                   {itemWarmth?.keywords && itemWarmth.keywords.length > 0 && (
                     <div className="flex flex-wrap gap-1.5 pt-1">
-                      {itemWarmth.keywords.map((kw, i) => (
-                        <span
-                          key={i}
-                          className="text-[10px] px-1.5 py-0.5 rounded bg-stone-100 text-stone-600 font-serif-warm whitespace-nowrap"
-                        >
-                          {kw}
-                        </span>
-                      ))}
+                      {itemWarmth.keywords.map((kw, i) => {
+                        const kwMatched = searchTerms.length > 0 && searchTerms.some((term) => kw.toLocaleLowerCase().includes(term));
+                        return (
+                          <span
+                            key={i}
+                            className={`text-[10px] px-1.5 py-0.5 rounded font-serif-warm whitespace-nowrap ${
+                              kwMatched
+                                ? 'bg-amber-100 text-[#6B1724] font-semibold ring-1 ring-amber-300/80'
+                                : 'bg-stone-100 text-stone-600'
+                            }`}
+                          >
+                            {kw}
+                          </span>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
