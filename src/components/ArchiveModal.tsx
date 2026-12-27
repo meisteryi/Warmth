@@ -29,7 +29,6 @@ import {
   ChevronLeft,
   ChevronRight,
   BarChart3,
-  Printer,
   Flame,
   Heart,
   Download,
@@ -41,9 +40,9 @@ import {
   Loader2
 } from 'lucide-react';
 import { soundEngine } from '@/lib/audio';
-import WarmthHanjaIcon from '@/components/WarmthHanjaIcon';
 import { useLanguage } from '@/lib/i18n';
 import LibrarySectionTabs, { type LibrarySectionExtended as LibrarySection } from '@/features/daily-discovery/components/LibrarySectionTabs';
+import LiveHighlightCollection from '@/features/emotional-memories/LiveHighlightCollection';
 
 interface WarmthStats {
   totalDiaries: number;
@@ -89,7 +88,7 @@ interface ArchiveModalProps {
   partnerName: string;
   onSelectDiary: (diary: DiaryData) => void;
   onOpenSealedLetter?: () => void;
-  initialTab?: 'LIST' | 'REPORT' | 'BOOKLET';
+  initialTab?: 'LIST' | 'REPORT' | 'HIGHLIGHTS';
   initialReportMonth?: string;
   isInlineView?: boolean;
   /** 오늘의 질문 문답집. 주어지면 상단에 '교환일기 | 오늘의 질문' 구분 탭이 생긴다. 기존 교환일기 영역은 변경 없음 */
@@ -154,7 +153,7 @@ export default function ArchiveModal({
   });
   const [isLoading, setIsLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'LIST' | 'REPORT' | 'BOOKLET'>(initialTab || 'LIST');
+  const [activeTab, setActiveTab] = useState<'LIST' | 'REPORT' | 'HIGHLIGHTS'>(initialTab || 'LIST');
   const sectionAvailable = (s?: LibrarySection) =>
     s === 'QUESTION' ? Boolean(renderQuestionArchive) : s === 'GRATITUDE' ? Boolean(renderGratitudeArchive) : s === 'DIARY';
   const [librarySection, setLibrarySection] = useState<LibrarySection>(
@@ -194,13 +193,13 @@ export default function ArchiveModal({
   // 서재 내부 탭 및 페이지 전환 시 상단 스크롤 초기화
   const listContainerRef = useRef<HTMLDivElement>(null);
   const reportContainerRef = useRef<HTMLDivElement>(null);
-  const bookletContainerRef = useRef<HTMLDivElement>(null);
+  const highlightsContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (isOpen) {
       listContainerRef.current?.scrollTo({ top: 0, behavior: 'instant' });
       reportContainerRef.current?.scrollTo({ top: 0, behavior: 'instant' });
-      bookletContainerRef.current?.scrollTo({ top: 0, behavior: 'instant' });
+      highlightsContainerRef.current?.scrollTo({ top: 0, behavior: 'instant' });
     }
   }, [isOpen, activeTab, currentPage]);
 
@@ -681,133 +680,6 @@ export default function ArchiveModal({
     }
   };
 
-  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
-  const [pdfProgressText, setPdfProgressText] = useState('');
-
-  // [2번 요구사항] 소책자 인쇄 / PDF 저장 (모바일 PWA 및 웹 완벽 대응)
-  const handlePrintBooklet = async () => {
-    soundEngine.playMissionPassChime();
-
-    setIsGeneratingPdf(true);
-    setPdfProgressText('소책자 페이지 준비 중...');
-
-    try {
-      const element = document.getElementById('warmth-booklet-printable');
-      if (!element) {
-        if (typeof window !== 'undefined') window.print();
-        return;
-      }
-
-      setPdfProgressText('고화질 페이지 렌더링 중...');
-      const { default: html2canvas } = await import('html2canvas');
-      const { jsPDF } = await import('jspdf');
-
-      const canvas = await html2canvas(element, {
-        scale: 2,
-        useCORS: true,
-        allowTaint: true,
-        logging: false,
-        backgroundColor: '#ffffff',
-        windowWidth: 800,
-      });
-
-      setPdfProgressText('A4 PDF 파일 생성 중...');
-      const imgData = canvas.toDataURL('image/jpeg', 0.95);
-      const pdf = new jsPDF('p', 'mm', 'a4');
-      const pdfWidth = pdf.internal.pageSize.getWidth();
-      const pdfHeight = pdf.internal.pageSize.getHeight();
-
-      const imgWidth = pdfWidth;
-      const imgHeight = (canvas.height * pdfWidth) / canvas.width;
-
-      let heightLeft = imgHeight;
-      let position = 0;
-
-      pdf.addImage(imgData, 'JPEG', 0, position, imgWidth, imgHeight, undefined, 'FAST');
-      heightLeft -= pdfHeight;
-
-      while (heightLeft > 0) {
-        position = heightLeft - imgHeight;
-        pdf.addPage();
-        pdf.addImage(imgData, 'JPEG', 0, position, imgWidth, imgHeight, undefined, 'FAST');
-        heightLeft -= pdfHeight;
-      }
-
-      const fileName = `온기_교환일기_소책자_${roomCode}.pdf`;
-      const pdfBlob = pdf.output('blob');
-
-      // 1. 모바일 환경: Web Share API로 네이티브 파일 저장 및 프린트 시트 띄우기 (iOS 파일에 저장, 카카오톡, AirPrint)
-      if (
-        typeof navigator !== 'undefined' &&
-        navigator.share &&
-        navigator.canShare &&
-        navigator.canShare({
-          files: [new File([pdfBlob], fileName, { type: 'application/pdf' })],
-        })
-      ) {
-        try {
-          const file = new File([pdfBlob], fileName, { type: 'application/pdf' });
-          await navigator.share({
-            title: '온기 (Warmth) 소책자',
-            text: `${currentUserName} & ${partnerName} 둘만의 교환일기 소책자입니다.`,
-            files: [file],
-          });
-          return;
-        } catch (shareErr: unknown) {
-          if ((shareErr as Error)?.name === 'AbortError') {
-            return; // 사용자가 공유창을 직접 닫음
-          }
-          console.warn('Web Share failed, fallback to direct download:', shareErr);
-        }
-      }
-
-      // 2. 모바일/데스크톱 공통: 다운로드 및 뷰어 트리거
-      const url = URL.createObjectURL(pdfBlob);
-      const isMobile = typeof window !== 'undefined' && (
-        window.innerWidth < 768 || /iPhone|iPad|iPod|Android/i.test(navigator.userAgent)
-      );
-      const isStandalone = typeof window !== 'undefined' && (
-        window.matchMedia('(display-mode: standalone)').matches ||
-        (window.navigator as unknown as { standalone?: boolean }).standalone === true
-      );
-
-      if (isMobile) {
-        // 모바일 환경: 새 창/탭으로 PDF 직접 열기 (iOS Safari 및 Android 내장 뷰어에서 '파일에 저장', 'AirPrint' 직접 가능)
-        const opened = window.open(url, '_blank');
-        if (!opened || opened.closed || typeof opened.closed === 'undefined') {
-          const link = document.createElement('a');
-          link.href = url;
-          link.download = fileName;
-          document.body.appendChild(link);
-          link.click();
-          document.body.removeChild(link);
-        }
-      } else {
-        // 데스크톱: 직접 다운로드 파일 링크
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = fileName;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-      }
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
-
-      // 3. 데스크톱 일반 브라우저에서는 인쇄 대화상자도 함께 제공
-      if (!isMobile && !isStandalone && typeof window !== 'undefined') {
-        setTimeout(() => {
-          window.print();
-        }, 800);
-      }
-    } catch (err) {
-      console.warn('PDF generation failed, fallback to print:', err);
-      if (typeof window !== 'undefined') window.print();
-    } finally {
-      setIsGeneratingPdf(false);
-      setPdfProgressText('');
-    }
-  };
-
   const formatDate = (isoString?: string) => {
     if (!isoString) return '';
     try {
@@ -1032,18 +904,18 @@ export default function ArchiveModal({
         <button
           type="button"
           onClick={() => {
-            setActiveTab('BOOKLET');
+            setActiveTab('HIGHLIGHTS');
             soundEngine.playTileSlideSound();
           }}
-          className={`py-2 px-3.5 rounded-xl font-semibold transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${activeTab === 'BOOKLET'
+          className={`py-2 px-3.5 rounded-xl font-semibold transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${activeTab === 'HIGHLIGHTS'
               ? isInlineView
                 ? 'bg-white text-[#6B1724] shadow-xs font-bold'
                 : 'border-b-2 border-[#6B1724] text-[#6B1724]'
               : 'text-stone-600 hover:text-stone-900'
             }`}
         >
-          <Printer className="w-3.5 h-3.5 text-stone-700" />
-          <span>{t('archive.tab.booklet')}</span>
+          <MessageSquareQuote className="w-3.5 h-3.5 text-amber-800" />
+          <span>{language === 'en' ? 'Saved Sentences' : '마음에 담은 문장'}</span>
         </button>
       </div>
 
@@ -1996,183 +1868,16 @@ export default function ArchiveModal({
         </div>
       )}
 
-      {/* 탭 3: [2번 요구사항] 소책자 PDF / 인쇄 미리보기 영역 */}
-      {activeTab === 'BOOKLET' && (
-        <div ref={bookletContainerRef} className={isInlineView ? 'flex-1 space-y-4 pb-4' : 'flex-1 overflow-y-auto p-4 sm:p-6 space-y-4'}>
-          <div className="p-4 rounded-2xl bg-amber-50/90 border border-amber-300 text-stone-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs no-print">
-            <div>
-              <h4 className="font-serif-warm font-bold text-sm sm:text-base text-stone-900 flex items-center gap-1.5">
-                <Printer className="w-4 h-4 text-[#6B1724]" />
-                <span>아날로그 교환일기 소책자 인쇄 / PDF 저장</span>
-              </h4>
-              <p className="text-xs text-stone-600 font-sans-ui mt-0.5">
-                아래 &lsquo;PDF 다운로드 / 인쇄하기&rsquo;를 누르신 후 [PDF로 저장]을 선택하시면 영구 소장 책으로 저장됩니다.
-              </p>
-            </div>
-
-            <button
-              type="button"
-              onClick={handlePrintBooklet}
-              disabled={isGeneratingPdf}
-              className={`px-4 py-2.5 rounded-xl bg-[#6B1724] hover:bg-[#831D2D] active:scale-95 text-amber-50 font-serif-warm font-bold text-xs shadow-md transition-all flex items-center justify-center gap-1.5 shrink-0 ${isGeneratingPdf ? 'opacity-80 cursor-wait' : 'cursor-pointer'
-                }`}
-            >
-              {isGeneratingPdf ? (
-                <>
-                  <RefreshCw className="w-4 h-4 animate-spin" />
-                  <span>{pdfProgressText || 'PDF 생성 중...'}</span>
-                </>
-              ) : (
-                <>
-                  <Download className="w-4 h-4" />
-                  <span>PDF 다운로드 / 인쇄하기</span>
-                </>
-              )}
-            </button>
-          </div>
-
-          {/* 실제 인쇄 및 미리보기 소책자 컨테이너 */}
-          <div
-            id="warmth-booklet-printable"
-            className="warmth-booklet-printable bg-white p-6 sm:p-10 rounded-2xl border border-[#E8DFC8] shadow-sm font-serif-warm text-stone-900 space-y-8"
-          >
-            {/* 1. 소책자 표지 */}
-            <div className="text-center py-12 border-b-2 border-[#6B1724] print-page-break">
-              <div className="w-16 h-16 mx-auto rounded-full bg-[#6B1724] text-amber-100 flex items-center justify-center shadow-md mb-4 border-2 border-amber-200">
-                <WarmthHanjaIcon className="w-8 h-8 text-amber-100" />
-              </div>
-              <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-stone-900 mb-2">
-                온기 (Warmth)
-              </h1>
-              <p className="text-sm text-stone-600 mb-6 font-medium">
-                둘만의 비밀 교환일기
-              </p>
-              <div className="inline-block px-5 py-2 rounded-full border border-stone-300 text-xs text-stone-700 font-sans-ui">
-                {currentUserName} & {partnerName} · 비밀 서재 #{roomCode}
-              </div>
-              <p className="text-[11px] text-stone-400 font-mono mt-4">
-                총 {sortedDiaries.length}편의 이야기 수록 · 인쇄일자: {new Date().toLocaleDateString('ko-KR')}
-              </p>
-            </div>
-
-            {/* 2. 목차 */}
-            <div className="py-4 border-b border-stone-200 print-page-break">
-              <h2 className="text-lg font-bold text-stone-900 mb-4 pb-1 border-b border-stone-300">
-                목차 (Contents)
-              </h2>
-              <div className="space-y-2 text-xs">
-                {sortedDiaries.map((d, idx) => {
-                  const myUid = typeof window !== 'undefined' ? getOrCreateUserId() : '';
-                  const isUnopenedByMe = !isDiaryWrittenByMe(d, currentUserName, myUid, partnerName) && !d.isWaxBroken;
-                  return (
-                    <div key={d.diaryId} className="flex justify-between items-baseline gap-2 border-b border-dashed border-stone-200 pb-1">
-                      <span className="truncate">
-                        #{idx + 1}. {isUnopenedByMe ? `🔒 ${d.authorName} 님의 비밀 편지 (미개봉)` : `${d.title || '(제목 없음)'} (${d.authorName})`}
-                      </span>
-                      <span className="font-mono text-stone-400 shrink-0">
-                        {formatDate(d.createdAt)}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* 3. 각 일기 본문 페이지들 (시간 순 정렬) */}
-            {sortedDiaries.map((diary, idx) => {
-              const myUid = typeof window !== 'undefined' ? getOrCreateUserId() : '';
-              const isUnopenedByMe = !isDiaryWrittenByMe(diary, currentUserName, myUid, partnerName) && !diary.isWaxBroken;
-
-              if (isUnopenedByMe) {
-                return (
-                  <div key={diary.diaryId} className="pt-4 pb-8 border-b border-stone-300 print-page-break space-y-4">
-                    <div className="flex items-center justify-between text-xs text-stone-500 pb-2 border-b border-stone-200">
-                      <span>#{idx + 1}편 · {formatDate(diary.createdAt)}</span>
-                      <span className="font-semibold text-rose-900">작성자: {diary.authorName}</span>
-                    </div>
-                    <div className="p-8 rounded-xl bg-stone-50 border border-dashed border-stone-300 text-center space-y-2">
-                      <div className="w-10 h-10 rounded-full bg-rose-100 text-rose-900 flex items-center justify-center mx-auto">
-                        <Lock className="w-5 h-5 text-rose-700" />
-                      </div>
-                      <h4 className="font-bold text-stone-900 text-base">미개봉 비밀 편지</h4>
-                      <p className="text-xs text-stone-600">
-                        수신자가 메인 화면에서 실링 왁스를 개봉한 후에 내용을 확인하실 수 있습니다.
-                      </p>
-                    </div>
-                  </div>
-                );
-              }
-
-              const diaryWarmth = (diary.warmthScore && typeof diary.warmthScore.temperature === 'number')
-                ? diary.warmthScore
-                : generateFallbackWarmth(diary.title, diary.content);
-
-              return (
-                <div key={diary.diaryId} className="pt-4 pb-8 border-b border-stone-300 print-page-break space-y-4">
-                  <div className="flex items-center justify-between text-xs text-stone-500 pb-2 border-b border-stone-200">
-                    <span>#{idx + 1}편 · {formatDate(diary.createdAt)}</span>
-                    <div className="flex items-center gap-2">
-                      {diary.stamp && (() => {
-                        const matched = WEATHER_STAMPS.find(
-                          (s) => s.symbol === diary.stamp?.symbol || (diary.stamp?.id && s.id === diary.stamp.id)
-                        );
-                        const symbol = diary.stamp.symbol || matched?.symbol || '☀️';
-                        const name = diary.stamp.name || matched?.name || '맑고 화창한 날';
-                        return (
-                          <span className="px-2 py-0.5 rounded-full border border-stone-300 text-[10px] select-none">
-                            {symbol} {name}
-                          </span>
-                        );
-                      })()}
-                      <span className="font-semibold text-stone-800">작성자: {diary.authorName}</span>
-                    </div>
-                  </div>
-
-                  <h3 className="text-xl font-bold text-stone-900 flex items-center gap-2">
-                    {diary.stamp && diary.stamp.style === 'EMOJI_TITLE' && (
-                      <span className="text-2xl">{diary.stamp.symbol}</span>
-                    )}
-                    <span>{diary.title || '(제목 없음)'}</span>
-                  </h3>
-
-                  {diary.photos && diary.photos.length > 0 && (
-                    <div className="my-4 flex flex-wrap gap-3">
-                      {diary.photos.map((p, pIdx) => {
-                        const caption = (diary.photoCaptions && diary.photoCaptions[pIdx]) ||
-                          (pIdx === 0 && diary.photoCaption ? diary.photoCaption : null) ||
-                          `그날의 한 컷 #${pIdx + 1}`;
-                        return (
-                          <div key={pIdx} className="w-48 bg-stone-100 border border-stone-300 rounded overflow-hidden shadow-2xs">
-                            <div className="w-full aspect-[4/3]">
-                              {/* eslint-disable-next-line @next/next/no-img-element */}
-                              <img src={p} alt="편지 사진" className="w-full h-full object-cover" />
-                            </div>
-                            <p
-                              className="px-2 py-1 text-[11px] !text-black font-medium font-serif-warm text-center break-words [overflow-wrap:anywhere] leading-snug"
-                              style={{ color: '#1C1917' }}
-                            >
-                              {caption}
-                            </p>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  <div className="text-sm leading-relaxed text-stone-800 whitespace-pre-line my-4 font-serif-warm">
-                    {diary.content}
-                  </div>
-
-                  {diaryWarmth && (
-                    <div className="p-3 rounded-xl bg-stone-50 border border-stone-200 text-xs text-stone-600 flex items-center justify-between">
-                      <span>온기의 온도: +{diaryWarmth.temperature.toFixed(1)}°C</span>
-                      <span className="italic">&ldquo;{diaryWarmth.comment}&rdquo;</span>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+      {/* 탭 3: 마음에 담은 문장 모아보기 */}
+      {activeTab === 'HIGHLIGHTS' && (
+        <div ref={highlightsContainerRef} className={isInlineView ? 'flex-1 space-y-4 pb-4' : 'flex-1 overflow-y-auto p-4 sm:p-6 space-y-4'}>
+          <LiveHighlightCollection
+            embedded
+            room={roomCode}
+            diaries={diaries}
+            readLabel={language === 'en' ? 'Read letter' : '편지 읽기'}
+            onRead={(diaryId) => openDiaryById(diaryId)}
+          />
         </div>
       )}
 

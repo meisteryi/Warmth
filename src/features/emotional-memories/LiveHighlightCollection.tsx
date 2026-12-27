@@ -11,11 +11,13 @@ import { watchDiaryAnnotations } from './watchReadingHighlights';
 
 type Page = { uid: string; highlights: DiaryHighlight[] };
 
-export default function LiveHighlightCollection({ room, diaries, onClose, onRead }: {
+export default function LiveHighlightCollection({ room, diaries, onClose, onRead, embedded = false, readLabel = '책에서 읽기' }: {
   room: string;
   diaries: DiaryData[];
-  onClose: () => void;
+  onClose?: () => void;
   onRead: (diaryId: string, month: string) => void;
+  embedded?: boolean;
+  readLabel?: string;
 }) {
   const [month, setMonth] = useState('');
   const [search, setSearch] = useState('');
@@ -64,32 +66,35 @@ export default function LiveHighlightCollection({ room, diaries, onClose, onRead
   const entry = rows.find(({ item }) => item.id === recalled);
   const displayed = entry ? [entry, ...rows.filter(({ item }) => item.id !== recalled)] : rows;
 
-  return <section className="absolute inset-0 z-40 space-y-3 overflow-y-auto bg-[#faf7f2] p-4">
-    <div className="flex items-center justify-between">
+  return <section className={embedded ? 'space-y-3' : 'absolute inset-0 z-40 space-y-3 overflow-y-auto bg-[#faf7f2] p-4'}>
+    {!embedded && <div className="flex items-center justify-between">
       <h2 className="text-xl font-semibold">마음에 담은 문장</h2>
-      <button type="button" className="rounded-full border border-stone-300 px-3 py-1.5 text-sm" onClick={onClose}>닫기</button>
-    </div>
-    <div className="flex flex-wrap gap-2 text-sm">
-      <select aria-label="일기 월" value={currentMonth ?? ''} onChange={(event) => setMonth(event.target.value)}>
+      {onClose && <button type="button" className="rounded-full border border-stone-300 px-3 py-1.5 text-sm" onClick={onClose}>닫기</button>}
+    </div>}
+    <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm font-sans-ui">
+      <select aria-label="일기 월" value={currentMonth ?? ''} onChange={(event) => setMonth(event.target.value)}
+        className="rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-stone-700">
         {months.map((value) => <option key={value}>{value}</option>)}
       </select>
-      <select aria-label="하이라이트 작성자" value={owner} onChange={(event) => setOwner(event.target.value)}>
+      <select aria-label="하이라이트 작성자" value={owner} onChange={(event) => setOwner(event.target.value)}
+        className="rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-stone-700">
         <option value="all">전체</option><option value="mine">내가 담은 문장</option><option value="partner">상대가 담은 문장</option>
       </select>
-      <select aria-label="정렬" value={direction} onChange={(event) => setDirection(event.target.value)}>
+      <select aria-label="정렬" value={direction} onChange={(event) => setDirection(event.target.value)}
+        className="rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-stone-700">
         <option value="new">최신순</option><option value="old">오래된순</option>
       </select>
-      <input type="search" className="min-w-0 rounded-md border border-stone-300 px-2" placeholder="문장 검색" aria-label="문장 검색" value={search} onChange={(event) => setSearch(event.target.value)} />
-      <button type="button" className="underline" disabled={!rows.length} onClick={() => setRecalled(rows[Math.floor(Math.random() * rows.length)].item.id)}>지난 마음 꺼내보기</button>
+      <input type="search" className="min-w-0 flex-1 sm:flex-initial rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-stone-700" placeholder="문장 검색" aria-label="문장 검색" value={search} onChange={(event) => setSearch(event.target.value)} />
+      <button type="button" className="rounded-lg border border-amber-200 bg-amber-50/80 px-2.5 py-1.5 text-xs font-medium text-[#6B1724] hover:bg-amber-100/80 cursor-pointer disabled:opacity-40 disabled:cursor-default" disabled={!rows.length} onClick={() => setRecalled(rows[Math.floor(Math.random() * rows.length)].item.id)}>지난 마음 꺼내보기</button>
     </div>
     {removeError && <p role="status" className="text-xs text-rose-600">문장 담기 취소에 실패했어요. 다시 시도해 주세요.</p>}
-    {!displayed.length && <p className="py-6 text-sm text-stone-500">담아 둔 문장이 여기에 모여요.</p>}
-    {displayed.map(({ item, diary, mine }) => <article key={item.id} className="space-y-2 rounded-xl border border-stone-200 bg-white/65 p-4">
-      <blockquote className="border-l-4 pl-3" style={{ borderColor: HIGHLIGHT_COLORS[item.color] }}>{item.anchor.quote}</blockquote>
-      {item.comment && <p className="text-sm">{item.comment}</p>}
-      <p className="text-xs text-stone-600">{diary.title} · {diary.authorName}님의 일기 · {mine ? '내가 담음' : '상대가 담음'} · {item.createdAt.slice(0, 10)}</p>
-      <div className="flex items-center justify-between pt-0.5">
-        <button type="button" className="text-sm underline cursor-pointer" onClick={() => onRead(diary.diaryId, currentMonth)}>책에서 읽기</button>
+    {!displayed.length && <p className="py-10 text-center text-sm text-stone-500 font-serif-warm">담아 둔 문장이 여기에 모여요.</p>}
+    {displayed.map(({ item, diary, mine }) => <article key={item.id} className="space-y-2 rounded-2xl border border-[#E8DFD3] bg-white/85 p-4 shadow-2xs">
+      <blockquote className="border-l-4 pl-3 font-serif-warm text-sm sm:text-base text-stone-800 leading-relaxed" style={{ borderColor: HIGHLIGHT_COLORS[item.color] }}>{item.anchor.quote}</blockquote>
+      {item.comment && <p className="text-xs sm:text-sm text-stone-700 font-sans-ui">{item.comment}</p>}
+      <p className="text-xs text-stone-500 font-sans-ui">{diary.title} · {diary.authorName}님의 일기 · {mine ? '내가 담음' : '상대가 담음'} · {item.createdAt.slice(0, 10)}</p>
+      <div className="flex items-center justify-between pt-1">
+        <button type="button" className="text-xs sm:text-sm font-medium text-[#6B1724] underline cursor-pointer" onClick={() => onRead(diary.diaryId, currentMonth)}>{readLabel}</button>
         {mine && <button type="button" disabled={removingId === item.id} onClick={() => void handleRemove(diary.diaryId, item.id)}
           className="text-xs text-rose-600 hover:text-rose-800 underline cursor-pointer disabled:opacity-50">
           {removingId === item.id ? '취소 중…' : '담기 취소'}

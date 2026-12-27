@@ -258,7 +258,7 @@ export default function HomePage() {
   const [isMissionModalOpen, setIsMissionModalOpen] = useState(false);
   const [isWriteModalOpen, setIsWriteModalOpen] = useState(false);
   const [isArchiveOpen, setIsArchiveOpen] = useState(false);
-  const [archiveInitialTab, setArchiveInitialTab] = useState<'LIST' | 'REPORT' | 'BOOKLET' | undefined>(undefined);
+  const [archiveInitialTab, setArchiveInitialTab] = useState<'LIST' | 'REPORT' | 'HIGHLIGHTS' | undefined>(undefined);
   const [archiveInitialMonth, setArchiveInitialMonth] = useState<string | undefined>(undefined);
   // 서재 구분 탭(교환일기 | 오늘의 질문)과 문답집에서 바로 펼칠 날짜
   const [archiveInitialSection, setArchiveInitialSection] = useState<'DIARY' | 'QUESTION' | 'GRATITUDE' | undefined>(undefined);
@@ -1693,7 +1693,7 @@ export default function HomePage() {
     forceScrollToTop(mainRef.current);
   };
 
-  const handleOpenArchive = (tab?: 'LIST' | 'REPORT' | 'BOOKLET', month?: string) => {
+  const handleOpenArchive = (tab?: 'LIST' | 'REPORT' | 'HIGHLIGHTS', month?: string) => {
     setArchiveInitialTab(tab);
     setArchiveInitialMonth(month);
     setArchiveInitialSection(undefined);
