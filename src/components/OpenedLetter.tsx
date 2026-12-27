@@ -542,14 +542,6 @@ export default function OpenedLetter({
                       <div className="flex items-center gap-2 shrink-0 ml-2">
                         <button
                           type="button"
-                          onClick={handleOpenReactionModal}
-                          className="text-[11px] !text-stone-600 hover:!text-stone-900 underline cursor-pointer"
-                          style={{ color: '#57534E' }}
-                        >
-                          {language === 'en' ? 'Edit' : '수정'}
-                        </button>
-                        <button
-                          type="button"
                           onClick={handleRemoveReaction}
                           disabled={isSavingReaction}
                           className="text-[11px] !text-stone-600 hover:!text-rose-600 underline cursor-pointer"
