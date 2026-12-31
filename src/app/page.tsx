@@ -944,7 +944,7 @@ export default function HomePage() {
                   `warmth-diary-${latestDiary.diaryId}`
                 );
               }
-              setUiState((p) => (p === 'VIEW_WAITING' || p === 'VIEW_EMPTY' ? 'VIEW_HOME' : p));
+              setUiState((p) => (p === 'VIEW_WAITING' || p === 'VIEW_EMPTY' || p === 'VIEW_OPENED_DIARY' || p === 'VIEW_WAX_READY' ? 'VIEW_HOME' : p));
             }
 
             // 3) 내가 쓴 편지에 상대방이 이모티콘 마음 반응(포스트잇)을 남겼거나 코멘트를 수정했을 때 실시간 감지
@@ -1051,7 +1051,7 @@ export default function HomePage() {
                 ) {
                   soundEngine.playPaperRustle();
                   showToast(`📬 ${decrypted.authorName} 님에게서 새 편지가 도착했습니다!`);
-                  setUiState((p) => (p === 'VIEW_WAITING' || p === 'VIEW_EMPTY' ? 'VIEW_HOME' : p));
+                  setUiState((p) => (p === 'VIEW_WAITING' || p === 'VIEW_EMPTY' || p === 'VIEW_OPENED_DIARY' || p === 'VIEW_WAX_READY' ? 'VIEW_HOME' : p));
                 }
 
                 isInitialDiarySyncDoneRef.current = true;
@@ -1891,7 +1891,14 @@ export default function HomePage() {
               }}
               onOpenDiary={() => {
                 if (!diary) return;
+                const myUid = getOrCreateUserId();
+                const isMine = isDiaryWrittenByMe(diary, userName, myUid, partnerName);
                 setSelectedArchiveDiary(null);
+                if (!isMine && !diary.isWaxBroken) {
+                  setUiState(diary.mission?.isPassed ? 'VIEW_WAX_READY' : 'VIEW_SEALED_LETTER');
+                  forceScrollToTop(mainRef.current);
+                  return;
+                }
                 setUiState('VIEW_OPENED_DIARY');
                 forceScrollToTop(mainRef.current);
               }}
@@ -1928,7 +1935,7 @@ export default function HomePage() {
               <Envelope
                 key="view-envelope"
                 diary={diary}
-                isLocked={uiState === 'VIEW_SEALED_LETTER' && !diary.mission?.isPassed}
+                isLocked={!diary.mission?.isPassed}
                 onOpenMission={() => setIsMissionModalOpen(true)}
                 onUnsealComplete={handleUnsealComplete}
                 onGoHome={handleGoHome}
@@ -1947,12 +1954,42 @@ export default function HomePage() {
             )
           )}
 
-          {/* 6. VIEW_OPENED_DIARY: 왁스 개봉 완료, 일기 본문 열람 (서재에서 선택한 특정 일기 우선 표시) */}
-          {uiState === 'VIEW_OPENED_DIARY' && (
-            (selectedArchiveDiary || diary) ? (
+          {/* 6. VIEW_OPENED_DIARY: 왁스 개봉 완료, 일기 본문 열람 (서재에서 선택한 특정 일기 우선 표시, 미개봉 상대 편지 원천 차단) */}
+          {uiState === 'VIEW_OPENED_DIARY' && (() => {
+            const targetDiary = selectedArchiveDiary || diary;
+            if (!targetDiary) {
+              return (
+                <EmptyDeskView
+                  key="view-opened-empty"
+                  partnerName={partnerName}
+                  userName={userName}
+                  onOpenWriteModal={handleOpenWriteModal}
+                  onSendKnock={() => handleSendKnock('첫 번째 교환일기장을 기다리고 있어요 ✉️')}
+                  roomCode={activeRoomCode}
+                  isMyTurn={isMyTurn}
+                  userRole={userRole}
+                />
+              );
+            }
+            const myUid = getOrCreateUserId();
+            const isUnopenedPartnerLetter =
+              !isDiaryWrittenByMe(targetDiary, userName, myUid, partnerName) && !targetDiary.isWaxBroken;
+            if (isUnopenedPartnerLetter) {
+              return (
+                <Envelope
+                  key={`view-envelope-guard-${targetDiary.diaryId}`}
+                  diary={targetDiary}
+                  isLocked={!targetDiary.mission?.isPassed}
+                  onOpenMission={() => setIsMissionModalOpen(true)}
+                  onUnsealComplete={handleUnsealComplete}
+                  onGoHome={handleGoHome}
+                />
+              );
+            }
+            return (
               <OpenedLetter
-                key={selectedArchiveDiary ? `view-opened-${selectedArchiveDiary.diaryId || selectedArchiveDiary.createdAt || 'archive'}` : (diary ? `view-opened-${diary.diaryId || diary.createdAt || 'latest'}` : 'view-opened')}
-                diary={selectedArchiveDiary || diary!}
+                key={selectedArchiveDiary ? `view-opened-${selectedArchiveDiary.diaryId || selectedArchiveDiary.createdAt || 'archive'}` : `view-opened-${targetDiary.diaryId || targetDiary.createdAt || 'latest'}`}
+                diary={targetDiary}
                 onWriteReply={handleOpenWriteModal}
                 onResetView={() => {
                   if (selectedArchiveDiary) {
@@ -1974,24 +2011,13 @@ export default function HomePage() {
                     roomCode={activeRoomCode}
                     roomData={roomData}
                     userName={userName}
-                    diary={selectedArchiveDiary || diary!}
+                    diary={targetDiary}
                     onOpenArchive={handleOpenQuestionArchive}
                   />
                 ) : null}
               />
-            ) : (
-              <EmptyDeskView
-                key="view-opened-empty"
-                partnerName={partnerName}
-                userName={userName}
-                onOpenWriteModal={handleOpenWriteModal}
-                onSendKnock={() => handleSendKnock('첫 번째 교환일기장을 기다리고 있어요 ✉️')}
-                roomCode={activeRoomCode}
-                isMyTurn={isMyTurn}
-                userRole={userRole}
-              />
-            )
-          )}
+            );
+          })()}
 
           {/* 7. VIEW_MEMORY_JAR: 3D 온기 유리병 & 실링 왁스 뷰 */}
           {uiState === 'VIEW_MEMORY_JAR' && (
@@ -2069,6 +2095,19 @@ export default function HomePage() {
                 <GratitudeLibrary roomCode={activeRoomCode} roomData={roomData} userName={userName} onToast={showToast} />
               ) : undefined}
               onSelectDiary={(selectedDiary) => {
+                const myUid = getOrCreateUserId();
+                const isMine = isDiaryWrittenByMe(selectedDiary, userName, myUid, partnerName);
+                if (!isMine && !selectedDiary.isWaxBroken) {
+                  setSelectedArchiveDiary(null);
+                  if (!diary || diary.diaryId !== selectedDiary.diaryId) {
+                    currentDiaryRef.current = selectedDiary;
+                    setDiary(selectedDiary);
+                  }
+                  setUiState(selectedDiary.mission?.isPassed ? 'VIEW_WAX_READY' : 'VIEW_SEALED_LETTER');
+                  forceScrollToTop(mainRef.current);
+                  showToast('🔒 아직 개봉하지 않은 편지입니다. 관문을 풀고 실링 왁스를 녹여주세요!');
+                  return;
+                }
                 setSelectedArchiveDiary(selectedDiary);
                 setUiState('VIEW_OPENED_DIARY');
                 forceScrollToTop(mainRef.current);
@@ -2204,9 +2243,22 @@ export default function HomePage() {
         initialTab={archiveInitialTab}
         initialReportMonth={archiveInitialMonth}
         onSelectDiary={(selectedDiary) => {
+          const myUid = getOrCreateUserId();
+          const isMine = isDiaryWrittenByMe(selectedDiary, userName, myUid, partnerName);
+          setIsArchiveOpen(false);
+          if (!isMine && !selectedDiary.isWaxBroken) {
+            setSelectedArchiveDiary(null);
+            if (!diary || diary.diaryId !== selectedDiary.diaryId) {
+              currentDiaryRef.current = selectedDiary;
+              setDiary(selectedDiary);
+            }
+            setUiState(selectedDiary.mission?.isPassed ? 'VIEW_WAX_READY' : 'VIEW_SEALED_LETTER');
+            forceScrollToTop(mainRef.current);
+            showToast('🔒 아직 개봉하지 않은 편지입니다. 관문을 풀고 실링 왁스를 녹여주세요!');
+            return;
+          }
           setSelectedArchiveDiary(selectedDiary);
           setUiState('VIEW_OPENED_DIARY');
-          setIsArchiveOpen(false);
           forceScrollToTop(mainRef.current);
           showToast(`📖 ${selectedDiary.authorName} 님의 '${selectedDiary.title}' 일기를 서재에서 펼쳤습니다.`);
         }}

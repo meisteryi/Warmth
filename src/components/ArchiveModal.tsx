@@ -147,7 +147,7 @@ export default function ArchiveModal({
     if (typeof window !== 'undefined' && roomCode) {
       const cached = getCachedRoomDiaries(roomCode);
       if (cached && cached.length > 0) {
-        return maskUnopenedDiaries(cached, currentUserName);
+        return maskUnopenedDiaries(cached, currentUserName, partnerName);
       }
     }
     return [];
@@ -236,13 +236,13 @@ export default function ArchiveModal({
       isCompleted = true;
       clearTimeout(safetyTimer);
 
-      const sanitized = maskUnopenedDiaries(list, currentUserName);
+      const sanitized = maskUnopenedDiaries(list, currentUserName, partnerName);
       setDiaries(sanitized);
       setLoadError(null);
 
       // 기존 편지에 대해 1회 한정 Gemini AI 온기 측정 백필
       backfillRoomDiariesWarmthOnce(roomCode, (updatedList) => {
-        setDiaries(maskUnopenedDiaries(updatedList, currentUserName));
+        setDiaries(maskUnopenedDiaries(updatedList, currentUserName, partnerName));
       });
     } catch (e) {
       console.warn('Failed to fetch archive:', e);
@@ -257,7 +257,7 @@ export default function ArchiveModal({
     } finally {
       setIsLoading(false);
     }
-  }, [roomCode, currentUserName]);
+  }, [roomCode, currentUserName, partnerName]);
 
   useEffect(() => {
     if (isOpen && roomCode) {
@@ -273,14 +273,14 @@ export default function ArchiveModal({
         }
         // 모달이 열릴 때 캐시가 있으면 즉시 화면에 주입하여 깜빡임 제거
         if (cached && cached.length > 0) {
-          setDiaries(maskUnopenedDiaries(cached, currentUserName));
+          setDiaries(maskUnopenedDiaries(cached, currentUserName, partnerName));
         } else {
           setDiaries([]);
         }
         void fetchDiaries();
       });
     }
-  }, [isOpen, roomCode, currentUserName, fetchDiaries, initialTab, initialReportMonth]);
+  }, [isOpen, roomCode, currentUserName, partnerName, fetchDiaries, initialTab, initialReportMonth]);
 
   // [5번 요구사항] 월간 및 누적 온기 통계 & 키워드 분석
   const stats = useMemo<WarmthStats | null>(() => {
