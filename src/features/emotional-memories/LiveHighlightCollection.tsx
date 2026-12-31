@@ -19,7 +19,7 @@ export default function LiveHighlightCollection({ room, diaries, onClose, onRead
   embedded?: boolean;
   readLabel?: string;
 }) {
-  const [month, setMonth] = useState('');
+  const [month, setMonth] = useState('ALL');
   const [search, setSearch] = useState('');
   const [owner, setOwner] = useState('all');
   const [direction, setDirection] = useState('new');
@@ -29,8 +29,11 @@ export default function LiveHighlightCollection({ room, diaries, onClose, onRead
   const [removeError, setRemoveError] = useState(false);
   const months = useMemo(() => [...new Set(diaries.filter((diary) => diary.isWaxBroken && diary.createdAt)
     .map((diary) => monthKeyOfIso(diary.createdAt)))].sort().reverse(), [diaries]);
-  const currentMonth = months.includes(month) ? month : months[0];
-  const visible = useMemo(() => diaries.filter((diary) => diary.isWaxBroken && monthKeyOfIso(diary.createdAt) === currentMonth), [diaries, currentMonth]);
+  const currentMonth = month === 'ALL' || months.includes(month) ? month : 'ALL';
+  const visible = useMemo(
+    () => diaries.filter((diary) => diary.isWaxBroken && (currentMonth === 'ALL' || monthKeyOfIso(diary.createdAt) === currentMonth)),
+    [diaries, currentMonth],
+  );
 
   useEffect(() => watchDiaryAnnotations(room, visible.map(({ diaryId }) => diaryId), (id, uid, highlights) => {
     setPages((old) => ({ ...old, [id]: { uid, highlights } }));
@@ -72,9 +75,10 @@ export default function LiveHighlightCollection({ room, diaries, onClose, onRead
       {onClose && <button type="button" className="rounded-full border border-stone-300 px-3 py-1.5 text-sm" onClick={onClose}>닫기</button>}
     </div>}
     <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm font-sans-ui">
-      <select aria-label="일기 월" value={currentMonth ?? ''} onChange={(event) => setMonth(event.target.value)}
+      <select aria-label="일기 월" value={currentMonth} onChange={(event) => setMonth(event.target.value)}
         className="rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-stone-700">
-        {months.map((value) => <option key={value}>{value}</option>)}
+        <option value="ALL">전체 기간</option>
+        {months.map((value) => <option key={value} value={value}>{value}</option>)}
       </select>
       <select aria-label="하이라이트 작성자" value={owner} onChange={(event) => setOwner(event.target.value)}
         className="rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-stone-700">
@@ -94,7 +98,7 @@ export default function LiveHighlightCollection({ room, diaries, onClose, onRead
       {item.comment && <p className="text-xs sm:text-sm text-stone-700 font-sans-ui">{item.comment}</p>}
       <p className="text-xs text-stone-500 font-sans-ui">{diary.title} · {diary.authorName}님의 일기 · {mine ? '내가 담음' : '상대가 담음'} · {item.createdAt.slice(0, 10)}</p>
       <div className="flex items-center justify-between pt-1">
-        <button type="button" className="text-xs sm:text-sm font-medium text-[#6B1724] underline cursor-pointer" onClick={() => onRead(diary.diaryId, currentMonth)}>{readLabel}</button>
+        <button type="button" className="text-xs sm:text-sm font-medium text-[#6B1724] underline cursor-pointer" onClick={() => onRead(diary.diaryId, monthKeyOfIso(diary.createdAt))}>{readLabel}</button>
         {mine && <button type="button" disabled={removingId === item.id} onClick={() => void handleRemove(diary.diaryId, item.id)}
           className="text-xs text-rose-600 hover:text-rose-800 underline cursor-pointer disabled:opacity-50">
           {removingId === item.id ? '취소 중…' : '담기 취소'}

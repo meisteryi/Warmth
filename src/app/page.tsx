@@ -230,6 +230,7 @@ export default function HomePage() {
   // 초기 상태: 작성된 편지가 없을 때는 null (맨 처음 편지 쓰기 플로우 우선)
   const [diary, setDiary] = useState<DiaryData | null>(null);
   const [selectedArchiveDiary, setSelectedArchiveDiary] = useState<DiaryData | null>(null);
+  const [diaryReturnView, setDiaryReturnView] = useState<'VIEW_ARCHIVE' | 'VIEW_MEMORY_JAR'>('VIEW_ARCHIVE');
   const [roomData, setRoomData] = useState<RoomData | null>(null);
 
   // activeRoomCode: 항상 유효한 방 코드를 보장 (roomCode, roomData.roomCode, roomData.roomId, sessionStore 순으로 fallback)
@@ -1994,7 +1995,7 @@ export default function HomePage() {
                 onResetView={() => {
                   if (selectedArchiveDiary) {
                     setSelectedArchiveDiary(null);
-                    setUiState('VIEW_ARCHIVE');
+                    setUiState(diaryReturnView);
                     forceScrollToTop(mainRef.current);
                   } else {
                     handleGoHome();
@@ -2050,6 +2051,7 @@ export default function HomePage() {
                       showToast('🔒 아직 개봉하지 않은 편지입니다. 관문을 풀고 실링 왁스를 녹여주세요!');
                       return;
                     }
+                    setDiaryReturnView('VIEW_MEMORY_JAR');
                     setSelectedArchiveDiary(selectedDiary);
                     setUiState('VIEW_OPENED_DIARY');
                     forceScrollToTop(mainRef.current);
@@ -2108,6 +2110,7 @@ export default function HomePage() {
                   showToast('🔒 아직 개봉하지 않은 편지입니다. 관문을 풀고 실링 왁스를 녹여주세요!');
                   return;
                 }
+                setDiaryReturnView('VIEW_ARCHIVE');
                 setSelectedArchiveDiary(selectedDiary);
                 setUiState('VIEW_OPENED_DIARY');
                 forceScrollToTop(mainRef.current);
@@ -2257,6 +2260,7 @@ export default function HomePage() {
             showToast('🔒 아직 개봉하지 않은 편지입니다. 관문을 풀고 실링 왁스를 녹여주세요!');
             return;
           }
+          setDiaryReturnView('VIEW_ARCHIVE');
           setSelectedArchiveDiary(selectedDiary);
           setUiState('VIEW_OPENED_DIARY');
           forceScrollToTop(mainRef.current);
