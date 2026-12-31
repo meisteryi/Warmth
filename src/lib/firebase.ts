@@ -102,39 +102,50 @@ export function isGoogleUser(user: User | null | undefined): boolean {
 }
 
 /**
- * Google 로그인 (팝업 우선, 모바일/PWA 팝업 차단 환경에서는 리다이렉트 자동 폴백)
+ * Google 로그인 (팝업 우선, 팝업 차단·window.open 불가 환경에서는 리다이렉트 자동 폴백)
  */
 export async function signInWithGoogle(): Promise<{ user: User | null; redirected: boolean; cancelled?: boolean; error?: string }> {
   if (typeof window === 'undefined') return { user: null, redirected: false };
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
+
+  const fallbackToRedirect = async () => {
+    try {
+      await signInWithRedirect(auth, provider);
+      return { user: null, redirected: true };
+    } catch (redirErr: unknown) {
+      return {
+        user: null,
+        redirected: false,
+        error: (redirErr as { message?: string })?.message || 'Google 로그인 리다이렉트에 실패했습니다.',
+      };
+    }
+  };
+
+  if (typeof window.open !== 'function') {
+    return fallbackToRedirect();
+  }
+
   try {
     const result = await signInWithPopup(auth, provider);
     return { user: result.user, redirected: false };
   } catch (err: unknown) {
     const code = (err as { code?: string })?.code || '';
+    const message = (err as { message?: string })?.message || '';
     if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
       return { user: null, redirected: false, cancelled: true };
     }
     if (
       code === 'auth/popup-blocked' ||
-      code === 'auth/operation-not-supported-in-this-environment'
+      code === 'auth/operation-not-supported-in-this-environment' ||
+      /window\.open/i.test(message)
     ) {
-      try {
-        await signInWithRedirect(auth, provider);
-        return { user: null, redirected: true };
-      } catch (redirErr: unknown) {
-        return {
-          user: null,
-          redirected: false,
-          error: (redirErr as { message?: string })?.message || 'Google 로그인 리다이렉트에 실패했습니다.',
-        };
-      }
+      return fallbackToRedirect();
     }
     return {
       user: null,
       redirected: false,
-      error: (err as { message?: string })?.message || 'Google 로그인에 실패했습니다.',
+      error: message || 'Google 로그인에 실패했습니다.',
     };
   }
 }
