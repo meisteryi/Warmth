@@ -269,6 +269,63 @@ export function diaryDiscoveryKey(diary: Pick<DiaryData, 'createdAt'> & { discov
   return Number.isFinite(ms) ? getDiaryDiscoveryKey(ms) : null;
 }
 
+/** 일기 상단에 표시되는 달력 기준 날짜 키 (KST YYYY-MM-DD) */
+export function diaryCalendarDateKey(diary: Pick<DiaryData, 'createdAt'>): string | null {
+  const ms = Date.parse(diary.createdAt);
+  return Number.isFinite(ms) ? getKstDateKey(ms) : null;
+}
+
+/**
+ * 일기 작성 날짜(달력 기준)의 질문 + 이 일기 개봉으로 함께 열린(이월 포함) 질문을
+ * 중복 없이 모두 실시간 구독·복호화해 날짜순으로 반환한다.
+ */
+function useLiveLetterDays(
+  store: DailyQuestionStore | null,
+  members: CoupleMembers | null,
+  calendarDateKey: string | null,
+  diaryId: string,
+) {
+  const [records, setRecords] = useState<DiscoveryDayRecord[]>([]);
+  const [failed, setFailed] = useState(false);
+  const seq = useRef(0);
+
+  useEffect(() => {
+    if (!store || !members || (!calendarDateKey && !diaryId)) return;
+    let alive = true;
+    const unsub = store.subscribeDays(
+      (allDays: DailyQuestionDoc[]) => {
+        const my = ++seq.current;
+        const matched = allDays
+          .filter((d) => (calendarDateKey && d.dateKey === calendarDateKey) || (diaryId && d.revealedByDiaryId === diaryId))
+          .sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+
+        if (matched.length === 0) {
+          setRecords([]);
+          return;
+        }
+        Promise.all(matched.map((d) => store.hydrateDay(d, members)))
+          .then((hydrated) => {
+            if (alive && my === seq.current) setRecords(hydrated);
+          })
+          .catch((e) => {
+            console.warn('[DailyQuestion] letter days hydrate failed:', e);
+            if (alive) setFailed(true);
+          });
+      },
+      (e) => {
+        console.warn('[DailyQuestion] letter days subscribe failed:', e);
+        if (alive) setFailed(true);
+      },
+    );
+    return () => {
+      alive = false;
+      unsub();
+    };
+  }, [store, members, calendarDateKey, diaryId]);
+
+  return { records: store && members ? records : [], failed };
+}
+
 function DailyQuestionLetterSectionInner({
   roomCode,
   roomData,
@@ -284,24 +341,31 @@ function DailyQuestionLetterSectionInner({
 }) {
   const members = useCoupleMembers(roomData, userName);
   const store = useStore(roomCode);
-  const dateKey = diaryDiscoveryKey(diary);
-  const { record, failed } = useLiveDay(store, members, dateKey);
+  const calendarDateKey = diaryCalendarDateKey(diary);
+  const { records, failed } = useLiveLetterDays(store, members, calendarDateKey, diary.diaryId);
   const [mountedAt] = useState(() => Date.now());
-  if (!members || failed || !record) return null;
-  const question = resolveDayQuestion(record);
-  // 이 편지를 방금 열어 공개된 경우에만 펼침 연출
-  const revealedMs = record.revealedAt ? Date.parse(record.revealedAt) : 0;
-  const animateReveal = record.revealedByDiaryId === diary.diaryId && revealedMs >= mountedAt - 15000;
+  if (!members || failed || records.length === 0) return null;
+
   return (
-    <DiscoveryLetterSection
-      day={record}
-      question={question}
-      me={{ id: members.myId, name: members.myName || userName }}
-      partner={{ id: members.partnerId, name: members.partnerName }}
-      animateReveal={animateReveal}
-      questionOpened={isQuestionOpenedBy(record, members.myId)}
-      onOpenArchive={onOpenArchive && dateKey ? () => onOpenArchive(dateKey) : undefined}
-    />
+    <>
+      {records.map((record) => {
+        const question = resolveDayQuestion(record);
+        const revealedMs = record.revealedAt ? Date.parse(record.revealedAt) : 0;
+        const animateReveal = record.revealedByDiaryId === diary.diaryId && revealedMs >= mountedAt - 15000;
+        return (
+          <DiscoveryLetterSection
+            key={record.dateKey}
+            day={record}
+            question={question}
+            me={{ id: members.myId, name: members.myName || userName }}
+            partner={{ id: members.partnerId, name: members.partnerName }}
+            animateReveal={animateReveal}
+            questionOpened={isQuestionOpenedBy(record, members.myId)}
+            onOpenArchive={onOpenArchive ? () => onOpenArchive(record.dateKey) : undefined}
+          />
+        );
+      })}
+    </>
   );
 }
 
