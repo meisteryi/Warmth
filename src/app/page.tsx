@@ -56,7 +56,7 @@ import { isDiaryWrittenInCurrentCycle, getTimeUntilNextReset, ResetCountdownInfo
 import { soundEngine } from '@/lib/audio';
 import { motion, AnimatePresence } from 'framer-motion';
 import { LogOut } from 'lucide-react';
-import { forceScrollToTop } from '@/lib/scrollUtils';
+import { scrollToTopInstant } from '@/lib/scrollUtils';
 import {
   saveDiaryToFirestore,
   updateMissionInFirestore,
@@ -328,12 +328,6 @@ export default function HomePage() {
     }
   }, []);
 
-  // 화면 전환(홈 <-> 일기 열람, 서재에서 일기 선택 등) 시 이전 화면의 외부 스크롤 위치가 유지되는 문제 방지
-  useEffect(() => {
-    const cleanup = forceScrollToTop(mainRef.current);
-    return cleanup;
-  }, [uiState, selectedArchiveDiary?.diaryId]);
-
   // 모달(서재, 일기 작성, 미션, 프로필 등)이 열려 있을 때 배경 스크롤 위치가 밀리거나 체이닝되는 현상 방지
   useEffect(() => {
     const isAnyModalOpen =
@@ -478,7 +472,6 @@ export default function HomePage() {
     }
     setWriteModalInitialTitle(validTitle);
     setUiState('VIEW_WRITE');
-    forceScrollToTop(mainRef.current);
   };
 
   const toastTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -1394,7 +1387,6 @@ export default function HomePage() {
     setDiary(unsealed);
     setSelectedArchiveDiary(null);
     setUiState('VIEW_OPENED_DIARY');
-    forceScrollToTop(mainRef.current);
     showToast('📬 편지 봉인이 해제되었습니다. 정성스레 적은 편지를 읽어보세요.');
 
     try {
@@ -1679,7 +1671,6 @@ export default function HomePage() {
   const handleGoHome = () => {
     setSelectedArchiveDiary(null);
     setUiState('VIEW_HOME');
-    forceScrollToTop(mainRef.current);
   };
 
   // 둘만의 서재 뷰 전환 헬퍼 (상단바 고정 인라인 뷰 모드)
@@ -1691,7 +1682,6 @@ export default function HomePage() {
     setArchiveQuestionFocus(dateKey);
     setSelectedArchiveDiary(null);
     setUiState('VIEW_ARCHIVE');
-    forceScrollToTop(mainRef.current);
   };
 
   const handleOpenArchive = (tab?: 'LIST' | 'REPORT' | 'HIGHLIGHTS', month?: string) => {
@@ -1700,7 +1690,6 @@ export default function HomePage() {
     setArchiveInitialSection(undefined);
     setArchiveQuestionFocus(null);
     setUiState('VIEW_ARCHIVE');
-    forceScrollToTop(mainRef.current);
   };
 
   return (
@@ -1752,12 +1741,10 @@ export default function HomePage() {
         onGoHome={handleGoHome}
         onOpenMemoryJar={() => {
           setUiState('VIEW_MEMORY_JAR');
-          forceScrollToTop(mainRef.current);
         }}
         onOpenProfile={() => setIsProfileModalOpen(true)}
         onOpenSettings={() => {
           setUiState('VIEW_SETTINGS');
-          forceScrollToTop(mainRef.current);
         }}
         roomCode={activeRoomCode}
         userName={userName}
@@ -1844,7 +1831,7 @@ export default function HomePage() {
           </div>
         )}
 
-        <AnimatePresence mode="wait">
+        <AnimatePresence mode="wait" onExitComplete={() => scrollToTopInstant(mainRef.current)}>
           {/* 0. VIEW_ONBOARDING: 방 생성(6자리 코드 발급) 및 1:1 초대코드 매칭 */}
           {uiState === 'VIEW_ONBOARDING' && (
             <OnboardingView
@@ -1888,7 +1875,6 @@ export default function HomePage() {
                 if (!diary) return;
                 setSelectedArchiveDiary(null);
                 setUiState(diary.mission?.isPassed ? 'VIEW_WAX_READY' : 'VIEW_SEALED_LETTER');
-                forceScrollToTop(mainRef.current);
               }}
               onOpenDiary={() => {
                 if (!diary) return;
@@ -1897,11 +1883,9 @@ export default function HomePage() {
                 setSelectedArchiveDiary(null);
                 if (!isMine && !diary.isWaxBroken) {
                   setUiState(diary.mission?.isPassed ? 'VIEW_WAX_READY' : 'VIEW_SEALED_LETTER');
-                  forceScrollToTop(mainRef.current);
                   return;
                 }
                 setUiState('VIEW_OPENED_DIARY');
-                forceScrollToTop(mainRef.current);
               }}
             />
           )}
@@ -1996,7 +1980,6 @@ export default function HomePage() {
                   if (selectedArchiveDiary) {
                     setSelectedArchiveDiary(null);
                     setUiState(diaryReturnView);
-                    forceScrollToTop(mainRef.current);
                   } else {
                     handleGoHome();
                   }
@@ -2047,14 +2030,12 @@ export default function HomePage() {
                         setDiary(selectedDiary);
                       }
                       setUiState(selectedDiary.mission?.isPassed ? 'VIEW_WAX_READY' : 'VIEW_SEALED_LETTER');
-                      forceScrollToTop(mainRef.current);
                       showToast('🔒 아직 개봉하지 않은 편지입니다. 관문을 풀고 실링 왁스를 녹여주세요!');
                       return;
                     }
                     setDiaryReturnView('VIEW_MEMORY_JAR');
                     setSelectedArchiveDiary(selectedDiary);
                     setUiState('VIEW_OPENED_DIARY');
-                    forceScrollToTop(mainRef.current);
                     showToast(`📖 ${selectedDiary.authorName} 님의 '${selectedDiary.title}' 일기를 펼쳤습니다.`);
                   }}
                 />
@@ -2106,21 +2087,18 @@ export default function HomePage() {
                     setDiary(selectedDiary);
                   }
                   setUiState(selectedDiary.mission?.isPassed ? 'VIEW_WAX_READY' : 'VIEW_SEALED_LETTER');
-                  forceScrollToTop(mainRef.current);
                   showToast('🔒 아직 개봉하지 않은 편지입니다. 관문을 풀고 실링 왁스를 녹여주세요!');
                   return;
                 }
                 setDiaryReturnView('VIEW_ARCHIVE');
                 setSelectedArchiveDiary(selectedDiary);
                 setUiState('VIEW_OPENED_DIARY');
-                forceScrollToTop(mainRef.current);
                 showToast(`📖 ${selectedDiary.authorName} 님의 '${selectedDiary.title}' 일기를 서재에서 펼쳤습니다.`);
               }}
               onOpenSealedLetter={() => {
                 if (!diary) return;
                 setSelectedArchiveDiary(null);
                 setUiState(diary.mission?.isPassed ? 'VIEW_WAX_READY' : 'VIEW_SEALED_LETTER');
-                forceScrollToTop(mainRef.current);
               }}
             />
           )}
@@ -2256,14 +2234,12 @@ export default function HomePage() {
               setDiary(selectedDiary);
             }
             setUiState(selectedDiary.mission?.isPassed ? 'VIEW_WAX_READY' : 'VIEW_SEALED_LETTER');
-            forceScrollToTop(mainRef.current);
             showToast('🔒 아직 개봉하지 않은 편지입니다. 관문을 풀고 실링 왁스를 녹여주세요!');
             return;
           }
           setDiaryReturnView('VIEW_ARCHIVE');
           setSelectedArchiveDiary(selectedDiary);
           setUiState('VIEW_OPENED_DIARY');
-          forceScrollToTop(mainRef.current);
           showToast(`📖 ${selectedDiary.authorName} 님의 '${selectedDiary.title}' 일기를 서재에서 펼쳤습니다.`);
         }}
         onOpenSealedLetter={() => {
@@ -2271,7 +2247,6 @@ export default function HomePage() {
           if (!diary) return;
           setSelectedArchiveDiary(null);
           setUiState(diary.mission?.isPassed ? 'VIEW_WAX_READY' : 'VIEW_SEALED_LETTER');
-          forceScrollToTop(mainRef.current);
         }}
       />
 
