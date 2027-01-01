@@ -74,7 +74,7 @@ const Inner = memo(function WinterHomeInner({ mainRef, roomCode, active }: { mai
         s.show(true, performance.now() - started < 900 ? 0 : 280);
         scene = s;
         sawAt = performance.now();
-        if (process.env.NEXT_PUBLIC_FIRESTORE_EMULATOR_HOST || process.env.WARMTH_LAB) (window as unknown as { __winterApp?: unknown }).__winterApp = s;
+        if (process.env.NEXT_PUBLIC_FIRESTORE_EMULATOR_HOST) (window as unknown as { __winterApp?: unknown }).__winterApp = s;
       } catch (e) {
         console.warn('[winter] scene skipped', e);
       } finally { making = false; }

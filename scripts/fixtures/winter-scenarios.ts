@@ -1,4 +1,4 @@
-/** [프리뷰 전용] 예보 상황별 가상 기록. 실제 날씨 데이터가 아니다 */
+/** [테스트 전용] 예보 상황별 가상 날씨 기록 (test-winter-timeline.mjs) */
 import type { Script } from '@/features/winter/motion/homeScene';
 import { dayOfDate, HOUR, kstDay, kstDayStart, kstHour, snowAt, type SnowDay } from '@/features/winter/snowTimeline';
 

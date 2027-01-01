@@ -15,9 +15,6 @@ const NONE: SnowNow = { depth: 0, remain: 1, snowing: false, peak: 0, kind: null
 
 const cache = new Map<string, Saved | null>();
 const busy = new Map<string, Promise<void>>();
-/** 검수용 시뮬레이션. 미리보기 화면에서만 설정하며 운영 화면에는 이 값을 바꾸는 코드가 없다 */
-let override: (() => SnowNow) | null = null;
-export const setWinterOverride = (f: typeof override) => { override = f; };
 
 function read(room: string): Saved | null {
   if (!cache.has(room)) {
@@ -34,7 +31,6 @@ function read(room: string): Saved | null {
 /** 지금의 공통 적설 상태. 서버 시계를 기준으로 하므로 두 사람의 기기 시각이 달라도 같다 */
 export function winterNow(room: string): SnowNow {
   if (!WINTER_ENABLED) return NONE;
-  if (override) return override();
   const s = read(room);
   return s ? snowAtSpans(s.spans, Date.now() + s.skew) : NONE;
 }
@@ -50,7 +46,7 @@ export async function callWinter<T>(path: 'state' | 'region', body: Record<strin
 }
 
 export function refreshWinter(room: string, force = false): Promise<void> {
-  if (!WINTER_ENABLED || override || !/^\d{6}$/.test(room) || room === '777777') return Promise.resolve();
+  if (!WINTER_ENABLED || !/^\d{6}$/.test(room) || room === '777777') return Promise.resolve();
   const s = read(room);
   if (!force && s && Math.abs(Date.now() - s.at) < EVERY) return Promise.resolve();
   const cur = busy.get(room);

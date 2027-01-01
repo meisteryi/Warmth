@@ -9,7 +9,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const jiti = createJiti(import.meta.url, { alias: { '@': path.join(root, 'src') } });
 const { snowAt, snowAtSpans, mergeSpans, kstDay, HOUR, kstDayStart, dayOfDate } = await jiti.import(path.join(root, 'src/features/winter/snowTimeline.ts'));
 const { depthAfterSnow, hoursForDepth } = await jiti.import(path.join(root, 'src/features/winter/snowCurve.ts'));
-const { SCENARIOS } = await jiti.import(path.join(root, 'src/preview/winter/scenarios.ts'));
+const { SCENARIOS } = await jiti.import(path.join(root, 'scripts/fixtures/winter-scenarios.ts'));
 
 let bad = 0;
 const check = (n, ok, d = '') => { if (!ok) bad++; console.log(`${ok ? '✅' : '❌'} ${n}${d ? ' — ' + d : ''}`); };

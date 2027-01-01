@@ -62,7 +62,7 @@
 node scripts/test-winter-timeline.mjs        # 적설 계산
 node scripts/test-winter-server.mjs          # 판정 · 저장 · 권한 (에뮬레이터), KMA_LIVE=1 이면 실제 호출 포함
 node scripts/test-winter-app-e2e.mjs         # 실제 앱 화면 (에뮬레이터 빌드)
-node scripts/test-winter-app-preview.mjs     # 검수용 페이지
+node scripts/test-winter-hourly.mjs          # 접속 없이 매시간 누적 (에뮬레이터)
 ```
 
 출처: [공공데이터포털 단기예보 조회서비스](https://www.data.go.kr/data/15084084/openapi.do)

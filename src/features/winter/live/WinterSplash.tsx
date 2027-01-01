@@ -40,7 +40,7 @@ export function WinterSplash({ roomCode }: { roomCode: string }) {
         scene = new SplashScene('C', icon, cv, root, { snowing: winterNow(roomCode).snowing, loop: false, lead: 1.5 });
         const poster = icon.querySelector<HTMLElement>('[data-winter-poster]');
         if (poster) poster.style.display = 'none';
-        if (process.env.NEXT_PUBLIC_FIRESTORE_EMULATOR_HOST || process.env.WARMTH_LAB) (window as unknown as { __winterSplash?: unknown }).__winterSplash = { scene, at: performance.now() };
+        if (process.env.NEXT_PUBLIC_FIRESTORE_EMULATOR_HOST) (window as unknown as { __winterSplash?: unknown }).__winterSplash = { scene, at: performance.now() };
       } catch (e) { console.warn('[winter] splash skipped', e); }
     });
     window.addEventListener('resize', onResize);
