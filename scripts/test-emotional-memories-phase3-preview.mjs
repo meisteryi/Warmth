@@ -35,17 +35,20 @@ try {
     await page.setViewport({ width, height, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
     await visit('?tab=diary');
     await page.waitForSelector('article span[style] span');
-    const bottom = await page.evaluate(() => {
+    // 휴대폰에서는 글자를 꾹 누르면 그 문장이 선택된다 (드래그 선택이 아님)
+    const at = await page.evaluate(() => {
       const text = document.querySelector('article span[style] span').firstChild;
       const range = document.createRange();
-      range.setStart(text, 4);
-      range.setEnd(text, 76);
-      const selection = window.getSelection();
-      selection.removeAllRanges();
-      selection.addRange(range);
-      return Array.from(range.getClientRects()).at(-1).bottom;
+      range.setStart(text, 6);
+      range.setEnd(text, 7);
+      const box = range.getBoundingClientRect();
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     });
+    await page.touchscreen.touchStart(at.x, at.y);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    await page.touchscreen.touchEnd();
     await page.waitForSelector('[role=toolbar]');
+    const bottom = at.y;
     const toolbar = await page.$eval('[role=toolbar]', (item) => ({ top: item.getBoundingClientRect().top,
       right: item.getBoundingClientRect().right, button: item.firstElementChild.getBoundingClientRect().width, docked: item.dataset.docked }));
     assert.ok(toolbar.docked === 'true' || toolbar.top >= bottom + 16);

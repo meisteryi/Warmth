@@ -3,7 +3,7 @@
 승인 전에는 병합 · 배포 · 운영 설정 변경을 하지 않는다.
 
 ## 배포 전에 정할 것
-1. **개인정보 처리방침**: 지금은 "위치 정보를 일체 수집하거나 저장하지 않습니다"라고 되어 있다. 동네 이름을 저장하게 되므로 문구를 고쳐야 한다.
+1. **개인정보 처리방침**: v1.1 로 고쳐 두었다(앱 안 페이지, `PRIVACY.md`, `docs/privacy.html`). 시행일이 2027년 1월 1일로 적혀 있으니 실제 배포일에 맞춘다.
 2. 서비스 계정(`FIREBASE_SERVICE_ACCOUNT_JSON`)이 Vercel 에 설정되어 있는지 확인한다.
 
 ## Vercel 환경변수 (Production, 서버 전용)
@@ -20,10 +20,31 @@
 - 색인 · 기존 데이터 이전 없음.
 
 ## 예약 작업
-- cron-job.org: 매시 15분, `GET https://<운영 주소>/api/winter/cron/`, 헤더 `Authorization: Bearer <CRON_SECRET>`
+- cron-job.org 설정은 아래 표대로 한다. **배포 전에는 꺼 둔다.**
+- 사용자가 아무도 접속하지 않아도 이 작업만으로 기록이 쌓인다 (`scripts/test-winter-hourly.mjs`).
 - Vercel Cron: 매일 00:10(한국 시간) 예비용 1회. `vercel.json` 에 포함되어 있다.
-- 11~4월 밖에는 아무것도 부르지 않는다.
+- 11~4월 밖에는 기상청을 부르지 않는다. 자정대의 지역 정보 정리는 1년 내내 필요하므로 작업을 켜 둔다.
 - 예약 작업이 멈춰도 앱을 여는 사람이 있으면 그때 갱신된다.
+
+### cron-job.org 입력값
+| 항목 | 값 |
+|---|---|
+| Title | `Warmth 겨울 날씨 매시 15분` |
+| URL | `https://warmth-swart.vercel.app/api/winter/cron/` (끝의 `/` 까지) |
+| Enable job | 배포 전 **끔**, 배포 확인 뒤 켬 |
+| 일정 | Custom: Minutes `15`, Hours · Days · Months · Weekdays 모두 `Every` |
+| Timezone | `Asia/Seoul` |
+| Request method | `GET` |
+| Header | Key `Authorization`, Value `Bearer ` + Vercel 의 `CRON_SECRET` 과 같은 값 |
+| Timeout | `30` 초 |
+| 실패 알림 | *Execution of the cronjob fails* 켬 |
+| 응답 저장 | 끔 |
+
+15분인 이유: 기상청 예보와 관측은 정시 뒤 10여 분이 지나야 나온다.
+
+정상 응답은 `{"grids":2,"left":0,"removed":0,"tidied":0,"updated":2}` 꼴이다. `fresh` 는 새 발표가 없었다는 뜻, `left` 가 계속 0보다 크면 지역이 많아 한 번에 다 돌지 못한다는 뜻이다. 401 은 비밀값, 503 은 서비스 계정 문제다.
+
+누락 한계: 놓친 관측은 같은 날 안에서 최대 6시간 전까지만 되찾는다. 예보에 없던 눈이 왔고 그날 자정까지 작업이 복구되지 않으면 그 눈은 기록되지 않는다.
 
 ## 배포 직후 확인
 1. 예약 작업 주소를 헤더 없이 열면 401

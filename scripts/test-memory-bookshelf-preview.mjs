@@ -12,6 +12,7 @@
  *   GPU=0         GPU 없이(소프트웨어 WebGL) 실행
  */
 import puppeteer from 'puppeteer-core';
+import { fixClock } from './lib-fixed-clock.mjs';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
@@ -38,6 +39,7 @@ function check(name, ok, detail = '') {
 const gpuArgs = process.env.GPU === '0' ? [] : ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'];
 const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox', ...gpuArgs] });
 const page = await browser.newPage();
+await fixClock(page); // 책장은 그 해의 책부터 보여 주므로 새해에 실행해도 같은 결과가 나오게 한다
 await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
 const pageErrors = [];
 const externalRequests = [];

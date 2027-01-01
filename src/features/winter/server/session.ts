@@ -2,6 +2,7 @@
 import { cert, getApps, initializeApp, type App } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
+import { presentOf } from './store';
 
 const NAME = 'warmth-winter';
 const emulator = () => Boolean(process.env.FIRESTORE_EMULATOR_HOST) && (process.env.GCLOUD_PROJECT || 'demo-warmth').startsWith('demo-');
@@ -37,6 +38,6 @@ export async function winterSession(req: Request, room: unknown): Promise<Sessio
   if (!data) return 403;
   const present = [...new Set([...(data.members ?? []), ...Object.keys(data.memberInfo ?? {})])];
   const member = testMember || data.authMap?.[uid] || Object.entries(data.memberInfo ?? {}).find(([, m]) => m?.authUid === uid)?.[0] || '';
-  return member && present.includes(member) ? { db, room, member, present: data.members?.length ? data.members : present } : 403;
+  return member && present.includes(member) ? { db, room, member, present: presentOf(data) } : 403;
 }
 export const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'private, no-store' } });

@@ -75,8 +75,8 @@ export default function PrivacyPolicyPage() {
           </h1>
           <p className="text-xs sm:text-sm text-stone-500">
             {lang === 'ko' 
-              ? '최종 수정일 및 시행일자: 2026년 10월 14일 (v1.0)' 
-              : 'Last Updated & Effective Date: October 14, 2026 (v1.0)'}
+              ? '최종 수정일 및 시행일자: 2027년 1월 1일 (v1.1)' 
+              : 'Last Updated & Effective Date: January 1, 2027 (v1.1)'}
           </p>
         </div>
 
@@ -112,7 +112,13 @@ export default function PrivacyPolicyPage() {
                     <strong>서비스 이용 과정에서 생성되는 정보:</strong> 사용자가 직접 작성한 일기 본문(텍스트), 첨부 이미지(사진 데이터), 포스트잇 답장 및 반응 데이터, 온기 온도 및 작성 일시.
                   </li>
                   <li>
-                    <strong>수집하지 않는 정보:</strong> 주민등록번호, 본인인증 정보, 위치 정보, 연락처 목록, 금융/결제 정보 등은 일체 수집하거나 저장하지 않습니다.
+                    <strong>날씨 지역(선택 사항):</strong> 사용자가 설정에서 직접 선택한 지역의 행정구역 이름과 코드, 기상청 예보 구역 번호, 설정한 시각. 설정하지 않아도 모든 기능을 이용할 수 있으며, 이 경우 기본 지역(서울)의 날씨가 적용됩니다.
+                  </li>
+                  <li>
+                    <strong>현재 위치로 설정하는 경우:</strong> 사용자가 [현재 위치로 설정] 버튼을 누르고 기기의 위치 권한에 동의한 때에만 기기에서 위치 정보를 일시적으로 이용해 가까운 지역을 찾습니다. 정확한 GPS 좌표는 서버로 전송하거나 저장하지 않으며, 실시간 위치 추적은 하지 않습니다.
+                  </li>
+                  <li>
+                    <strong>수집하지 않는 정보:</strong> 주민등록번호, 본인인증 정보, 정확한 GPS 좌표 및 이동 경로, 연락처 목록, 금융/결제 정보 등은 일체 수집하거나 저장하지 않습니다.
                   </li>
                 </ul>
               </div>
@@ -130,6 +136,7 @@ export default function PrivacyPolicyPage() {
                   <li>2인 간 비밀 교환일기 방 생성, 상대방 연결 및 턴제 일기 작성·동기화 기능 제공</li>
                   <li>상대방의 일기 작성 완료 알림, 콕 찌르기(노크) 실시간 웹/앱 푸시 알림 발송</li>
                   <li>지난 일기 모아보기(서재 보관함) 및 추억의 유리병 3D 시각화 제공</li>
+                  <li>사용자가 직접 선택한 지역의 날씨에 따른 화면 효과(눈 내림·쌓임 등) 제공</li>
                   <li>부적절한 유해 콘텐츠 신고 접수 시 검토 및 이용 제한 조치 (Apple Review Guideline 1.2 준수)</li>
                 </ul>
               </div>
@@ -145,7 +152,8 @@ export default function PrivacyPolicyPage() {
                 <p>
                   1. 이용자의 개인정보는 <strong>교환일기 방이 유지되는 기간 동안에 한하여 보유 및 이용</strong>됩니다.<br />
                   2. 사용자가 앱 내 <strong>[설정] &gt; [상대방 차단 및 연결 해제]</strong> 또는 <strong>[방 나가기]</strong>를 수행할 경우, 이용자의 데이터 접근 권한이 즉시 차단됩니다.<br />
-                  3. 사용자가 아래 고객지원 창구를 통해 일기 데이터 및 계정의 영구 삭제를 요청하는 경우, <strong>지체 없이 24시간 이내에 데이터베이스에서 복구 불가능한 방법으로 영구 파기</strong>합니다.
+                  3. 사용자가 아래 고객지원 창구를 통해 일기 데이터 및 계정의 영구 삭제를 요청하는 경우, <strong>지체 없이 24시간 이내에 데이터베이스에서 복구 불가능한 방법으로 영구 파기</strong>합니다.<br />
+                  4. 날씨 지역은 사용자가 언제든 [설정]에서 변경하거나 초기화할 수 있습니다. 초기화하면 지역 이름과 코드는 즉시 삭제되고, 지난 눈 기록을 이어 보여 주기 위한 예보 구역 번호의 변경 이력만 21일이 지난 뒤 자동으로 삭제됩니다. 방을 나가거나 방이 없어지면 하루 한 번 실행되는 정리 작업으로 삭제됩니다.
                 </p>
               </div>
             </section>
@@ -196,6 +204,7 @@ export default function PrivacyPolicyPage() {
                     </tbody>
                   </table>
                 </div>
+                <p>날씨 조회를 위해 기상청에는 예보 구역 번호만 전달하며, 이용자를 알아볼 수 있는 정보는 전달하지 않습니다. 선택한 지역은 상대방에게도 표시하지 않습니다.</p>
               </div>
             </section>
 
@@ -268,7 +277,13 @@ export default function PrivacyPolicyPage() {
                     <strong>User Generated Content:</strong> Diary entries (text), optional photo attachments, sticky-note reactions/stickers, warmth temperature values, and timestamp records.
                   </li>
                   <li>
-                    <strong>What we do NOT collect:</strong> We do not collect government identification numbers, contacts, location, or payment card information.
+                    <strong>Weather region (optional):</strong> The name and code of the administrative area you choose in Settings, its weather-service grid number, and when you set it. All features work without it; the default region (Seoul) is used instead.
+                  </li>
+                  <li>
+                    <strong>If you use your current location:</strong> Only when you tap “Use current location” and grant permission, your device uses its location briefly to find the nearest area. Precise GPS coordinates are never sent to or stored on our servers, and we do not track your location in real time.
+                  </li>
+                  <li>
+                    <strong>What we do NOT collect:</strong> We do not collect government identification numbers, contacts, precise GPS coordinates or movement history, or payment card information.
                   </li>
                 </ul>
               </div>
@@ -286,6 +301,7 @@ export default function PrivacyPolicyPage() {
                   <li>Facilitate turn-based exchange diary writing, synchronization, and archiving between two connected partners.</li>
                   <li>Deliver optional real-time push notifications when a partner writes or sends a knock.</li>
                   <li>Render the 3D memory bottle visualizer and historical timeline archives.</li>
+                  <li>Show on-screen weather effects, such as falling and settling snow, based on the region you choose.</li>
                   <li>Review objectionable content reports and enforce community safety (App Store Guideline 1.2).</li>
                 </ul>
               </div>
@@ -301,7 +317,8 @@ export default function PrivacyPolicyPage() {
                 <p>
                   1. Your data is retained only for the duration that your diary room remains active.<br />
                   2. Users may leave the room or disconnect from their partner at any time via <strong>[Block Partner &amp; Disconnect]</strong>.<br />
-                  3. Users may request complete, permanent erasure of all their data and history by contacting support, and all corresponding database records will be <strong>irreversibly purged within 24 hours</strong>.
+                  3. Users may request complete, permanent erasure of all their data and history by contacting support, and all corresponding database records will be <strong>irreversibly purged within 24 hours</strong>.<br />
+                  4. You can change or reset your weather region at any time in Settings. Resetting deletes the region name and code immediately; only the history of weather grid numbers, used to keep recent snow consistent, remains and is deleted automatically after 21 days. If you leave the room or the room is removed, the region is deleted by a daily cleanup.
                 </p>
               </div>
             </section>
@@ -329,6 +346,7 @@ export default function PrivacyPolicyPage() {
               <div className="bg-white rounded-xl p-4 border border-[#E8DFD3] space-y-2 text-xs text-stone-600">
                 <p>We do not sell or monetize personal information. We utilize trusted cloud infrastructure:</p>
                 <p>• <strong>Google Cloud Platform (Firebase):</strong> Secure cloud database and storage hosting.</p>
+                <p>To look up weather, only the grid number is sent to the Korea Meteorological Administration, with nothing that identifies you. Your region is not shown to your partner.</p>
               </div>
             </section>
 

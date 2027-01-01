@@ -60,8 +60,8 @@ const ROOM = '623456';
 const SALT = 'e2e-room-salt-0000000001';
 const UA = 'user_e2e_harin';
 const UB = 'user_e2e_jiu';
-const D = '2026-12-10';
-const GW = '2026-11-30'; // 이번 주(일요일 12-06 도착) → 12월 책
+const D = '2026-12-13'; // 감사 편지는 일요일 08:00 이후에만 열리므로 '오늘'은 일요일이다
+const GW = '2026-12-07'; // 이번 주(일요일 12-13 도착) → 12월 책
 const GL = '2026-11-23'; // 늦게 공개된 지난주(일요일 11-29) → 11월 책
 const QL = '2026-11-28'; // 늦게 공개된 질문 → 11월 책
 const kst = (dateKey, hh, mm = 0) => Date.parse(`${dateKey}T${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:00+09:00`);

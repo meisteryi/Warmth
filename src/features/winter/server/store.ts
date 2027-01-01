@@ -18,10 +18,13 @@ export const DAILY_CAP = 3000;
 
 export interface MemberRegion { code: string; full: string; grid: string; at: number }
 export interface WinterRoom { members?: Record<string, MemberRegion>; history?: { at: number; grids: string[] }[] }
+interface Usage { date?: string; calls?: number; left?: number | null }
 export type RefreshResult = 'fresh' | 'busy' | 'waiting' | 'capped' | 'updated' | 'partial' | 'failed';
 
 const blank = (id: string): GridDoc => { const [nx, ny] = id.split('_').map(Number); return { nx, ny, days: {} }; };
 const running = new Map<string, Promise<RefreshResult>>();
+/** 호출 수 기록은 한 줄로 세운다. 여러 격자가 같은 문서를 함께 잠그면 서로 몇 초씩 기다리게 된다 */
+let metering: Promise<unknown> = Promise.resolve();
 
 /** 새 발표가 있을 때만 기상청을 부른다. 같은 서버 안의 동시 요청은 합치고, 서버가 여러 대면 임대 시각으로 한 곳만 부른다 */
 export function refreshGrid(db: Firestore, id: string, now = Date.now(), call: KmaFetch = fetchKma): Promise<RefreshResult> {
@@ -36,14 +39,14 @@ async function doRefresh(db: Firestore, id: string, now: number, call: KmaFetch)
   const ref = db.collection('winterGrids').doc(id);
   const meter = db.collection('winterMeta').doc('usage');
   const today = kstStamp(now).slice(0, 8);
+  const u = (await meter.get()).data() as Usage | undefined;
   const claim = await db.runTransaction(async (tx) => {
-    const [s, m] = await Promise.all([tx.get(ref), tx.get(meter)]);
+    const s = await tx.get(ref);
     const g = (s.data() as GridDoc | undefined) ?? blank(id);
     const due = dueWork(g, now);
     if (!due.forecast && !due.observe.length) return 'fresh' as const;
     if ((g.leaseUntil ?? 0) > now) return 'busy' as const;
     if ((g.retryAt ?? 0) > now) return 'waiting' as const;
-    const u = m.data() as { date?: string; calls?: number; left?: number | null } | undefined;
     if (u?.date === today && ((u.calls ?? 0) >= DAILY_CAP || (u.left ?? Infinity) < RESERVE)) return 'capped' as const;
     tx.set(ref, { ...g, leaseUntil: now + LEASE });
     return { g, due };
@@ -80,7 +83,7 @@ async function doRefresh(db: Firestore, id: string, now: number, call: KmaFetch)
   }
 
   await db.runTransaction(async (tx) => {
-    const [s, m] = await Promise.all([tx.get(ref), tx.get(meter)]);
+    const s = await tx.get(ref);
     let n = (s.data() as GridDoc | undefined) ?? blank(id);
     if (verdict && due.forecast) n = applyForecast(n, due.forecast, verdict, now);
     for (const [h, v] of seen) n = applyObservation(n, h, v, now);
@@ -90,9 +93,12 @@ async function doRefresh(db: Firestore, id: string, now: number, call: KmaFetch)
     const { leaseUntil: _l, retryAt: _r, ...rest } = n;
     void _l; void _r;
     tx.set(ref, { ...rest, fails, checkedAt: failed ? n.checkedAt ?? null : now, ...(failed ? { retryAt: now + Math.min(60, 10 * 2 ** (fails - 1)) * 60000 - 90000 } : {}) });
-    const u = m.data() as { date?: string; calls?: number; left?: number | null } | undefined;
-    tx.set(meter, { date: today, calls: (u?.date === today ? u.calls ?? 0 : 0) + calls, left: left ?? (u?.date === today ? u.left ?? null : null) });
   });
+  await (metering = metering.then(() => db.runTransaction(async (tx) => {
+    const m = (await tx.get(meter)).data() as Usage | undefined;
+    const same = m?.date === today;
+    tx.set(meter, { date: today, calls: (same ? m.calls ?? 0 : 0) + calls, left: left ?? (same ? m.left ?? null : null) });
+  })).catch(() => {}));
   if (failed) console.warn(`[winter] KMA ${id} ${code}`); // 격자와 오류 코드만
   return !failed ? 'updated' : verdict || seen.length ? 'partial' : 'failed';
 }
@@ -106,12 +112,16 @@ export function activeGrids(members: WinterRoom['members'], present?: string[]):
 const historyOf = (r: WinterRoom | undefined) => (r?.history?.length ? r.history : [{ at: 0, grids: [DEFAULT_GRID] }]);
 export const currentGrids = (r: WinterRoom | undefined) => historyOf(r)[historyOf(r).length - 1].grids;
 
+/** 지금 방에 있는 사람 */
+export function presentOf(data: { members?: string[]; memberInfo?: Record<string, unknown> }): string[] {
+  return data.members?.length ? data.members : Object.keys(data.memberInfo ?? {});
+}
+
 /** 기준이 바뀐 시각을 이력에 남긴다. 이전 구간은 이전 지역 그대로 계산되므로 지난 강설이 달라지지 않는다 */
 export function withHistory(room: WinterRoom, now: number, present?: string[]): WinterRoom {
   const h = historyOf(room);
   const next = activeGrids(room.members, present);
-  if (h[h.length - 1].grids.join() === next.join()) return { ...room, history: h };
-  const all = [...h, { at: now, grids: next }];
+  const all = h[h.length - 1].grids.join() === next.join() ? h : [...h, { at: now, grids: next }];
   const min = now - KEEP_DAYS * 86400000;
   return { ...room, history: all.filter((_, i) => i === all.length - 1 || all[i + 1].at > min) };
 }
@@ -150,24 +160,47 @@ export async function roomSpans(db: Firestore, room: string, now: number, presen
   return { spans: mergeSpans(sources, today - LOOKBACK_DAYS - 1, today + 3), grids: currentGrids(r), room: r ?? {} };
 }
 
-/** 예약 작업: 쓰이는 격자를 모두 갱신하고, 하루 한 번 없어진 방의 지역 정보를 지운다 */
+/** 없어진 방의 지역 정보, 방을 떠난 사람의 지역, 보관 기간이 지난 지역 번호 이력을 지운다. 계절과 상관없이 하루 한 번 실행한다 */
+export async function cleanRooms(db: Firestore, now = Date.now()) {
+  let removed = 0, tidied = 0;
+  for (const { ref } of (await db.collection('winterRooms').get()).docs) {
+    const r = await db.runTransaction(async (tx) => {
+      const [main, mine] = await tx.getAll(db.collection('rooms').doc(ref.id), ref);
+      const cur = mine.data() as WinterRoom | undefined;
+      if (!cur) return '';
+      if (!main.exists) { tx.delete(ref); return 'removed'; }
+      const present = presentOf(main.data()!);
+      if (!present.length) return '';
+      const members = Object.fromEntries(Object.entries(cur.members ?? {}).filter(([uid]) => present.includes(uid)));
+      const next = withHistory({ ...cur, members }, now, present);
+      if (Object.keys(members).length === Object.keys(cur.members ?? {}).length && next.history!.length === (cur.history?.length || 1)) return '';
+      tx.set(ref, next);
+      return 'tidied';
+    }).catch(() => '');
+    if (r === 'removed') removed++;
+    if (r === 'tidied') tidied++;
+  }
+  return { removed, tidied };
+}
+/** 정리 시각: 자정대 (cron-job.org 00:15 와 Vercel 예비 작업이 모두 지나는 시간) */
+export const isCleanHour = (now: number) => kstStamp(now).slice(8) === '00';
+
+/** 예약 작업: 쓰이는 격자를 모두 갱신한다. 아무도 접속하지 않아도 이 작업만으로 기록이 쌓인다 */
 export async function runWinterJob(db: Firestore, now = Date.now(), call: KmaFetch = fetchKma) {
-  const rooms = await db.collection('winterRooms').get();
+  const cleaned = isCleanHour(now) ? await cleanRooms(db, now).catch(() => ({ removed: 0, tidied: 0 })) : { removed: 0, tidied: 0 };
   const grids = new Set<string>([DEFAULT_GRID]);
-  let removed = 0;
-  const sweep = kstStamp(now).slice(8) === '04';
-  for (const d of rooms.docs) {
-    if (sweep && !(await db.collection('rooms').doc(d.id).get()).exists) { await d.ref.delete(); removed++; continue; }
+  for (const d of (await db.collection('winterRooms').get()).docs) {
     for (const g of currentGrids(d.data() as WinterRoom)) grids.add(g);
   }
   const queue = [...grids];
   const count: Partial<Record<RefreshResult, number>> = {};
-  const until = Date.now() + 45000;
+  // cron-job.org 는 30초에 연결을 끊는다. 12초부터는 새 격자를 시작하지 않아 기상청이 느려도 그 안에 답한다. 남은 격자(left)는 다음 시간이나 앱 접속 때 갱신된다
+  const until = Date.now() + 12000;
   await Promise.all([0, 1, 2, 3].map(async () => {
     for (let id; Date.now() < until && (id = queue.shift()); ) {
       const r = await refreshGrid(db, id, now, call).catch(() => 'failed' as const);
       count[r] = (count[r] ?? 0) + 1;
     }
   }));
-  return { grids: grids.size, left: queue.length, removed, ...count };
+  return { grids: grids.size, left: queue.length, ...cleaned, ...count };
 }

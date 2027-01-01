@@ -190,8 +190,23 @@ if (process.env.FIRESTORE_EMULATOR_HOST) {
     check('눈 오는 지역 해제 → 그때부터 융설, 지난 구간은 유지', !T.snowAtSpans(s3.spans, D(5, 9)).snowing && T.snowAtSpans(s3.spans, D(5, 7.9)).snowing && T.snowAtSpans(s3.spans, D(5, 9)).depth > 1);
     const s4 = await S.roomSpans(db, '612345', D(5, 10), ['a', 'c']);
     check('상대가 떠나면 기본 지역으로', s4.grids.join() === '60_127');
+    // 정리: b 가 방을 떠나면 b 의 지역도 지워지고, 남은 사람의 것은 그대로다
+    await S.setMemberRegion(db, '612345', 'a', reg('99_75', '부산'), ['a', 'b'], D(5, 11));
+    await S.setMemberRegion(db, '612345', 'b', reg('60_127', '서울'), ['a', 'b'], D(5, 11.1));
+    await db.doc('rooms/612345').set({ members: ['a'] });
+    check('정리는 자정대에만', (await S.runWinterJob(db, D(5, 12.3), f)).tidied === 0 && 'b' in (await db.doc('winterRooms/612345').get()).data().members);
+    const td = await S.runWinterJob(db, D(6, 0.25), f);
+    const left = (await db.doc('winterRooms/612345').get()).data();
+    check('방을 떠난 사람의 지역 삭제 · 남은 사람 유지', td.tidied === 1 && Object.keys(left.members).join() === 'a', JSON.stringify(td));
+    await S.setMemberRegion(db, '612345', 'a', null, ['a'], D(6, 1));
+    await S.cleanRooms(db, D(6, 24));
+    const mid = (await db.doc('winterRooms/612345').get()).data();
+    await S.cleanRooms(db, D(28, 0.25));
+    const end = (await db.doc('winterRooms/612345').get()).data();
+    check('초기화: 지역 이름은 즉시, 지역 번호 이력은 21일 뒤 삭제', !Object.keys(mid.members).length && JSON.stringify(mid.history).includes('99_75') && !JSON.stringify(end).includes('99_75') && end.history.length === 1, JSON.stringify(end));
+    check('바뀐 것이 없으면 쓰지 않음', (await S.cleanRooms(db, D(28, 1))).tidied === 0);
     await db.doc('rooms/612345').delete();
-    const rm = await S.runWinterJob(db, D(6, 4.3), f);
+    const rm = await S.runWinterJob(db, D(6, 0.3), f);
     check('없어진 방의 지역 정보 삭제', rm.removed === 1 && !(await db.doc('winterRooms/612345').get()).exists);
   }
   {

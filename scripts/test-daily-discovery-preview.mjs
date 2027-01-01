@@ -68,7 +68,7 @@ async function waitForText(t, timeout = 8000) {
 async function clickText(t, scope = 'button', pick = 'last') {
   const ok = await page.evaluate(
     (t, scope, pick) => {
-      const els = [...document.querySelectorAll(scope)].filter((el) => el.innerText.includes(t) && !el.disabled);
+      const els = [...document.querySelectorAll(scope)].filter((el) => (el.innerText.includes(t) || el.getAttribute('aria-label') === t) && !el.disabled);
       const el = pick === 'first' ? els[0] : els[els.length - 1];
       if (!el) return false;
       el.click();

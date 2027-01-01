@@ -8,6 +8,7 @@
  * 스크린샷: SHOT_DIR (기본 ./.preview-shots/reading)
  */
 import puppeteer from 'puppeteer-core';
+import { fixClock, nowMs } from './lib-fixed-clock.mjs';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
@@ -29,6 +30,7 @@ function check(name, ok, detail = '') {
 const gpuArgs = process.env.GPU === '0' ? [] : ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'];
 const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox', ...gpuArgs] });
 const page = await browser.newPage();
+await fixClock(page); // 책장은 그 해의 책부터 보여 주므로 새해에 실행해도 같은 결과가 나오게 한다
 const pageErrors = [];
 page.on('pageerror', (e) => pageErrors.push(String(e)));
 page.on('console', (m) => {
@@ -66,7 +68,7 @@ async function waitIdleReading(timeout = 8000) {
 }
 const books = () => page.$$eval('[data-testid="shelf-book"]', (els) => els.map((e) => ({ id: e.dataset.id, status: e.dataset.status, thickness: Number(e.dataset.thickness), text: e.textContent })));
 const monthKey = (offset) => {
-  const d = new Date(Date.now() + 9 * 3600e3);
+  const d = new Date(nowMs() + 9 * 3600e3);
   const m = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + offset, 1));
   return `${m.getUTCFullYear()}-${String(m.getUTCMonth() + 1).padStart(2, '0')}`;
 };

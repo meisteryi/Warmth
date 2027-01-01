@@ -6,6 +6,7 @@
  *   CPU_THROTTLE=4 (기본 4: 모바일 근사)
  */
 import puppeteer from 'puppeteer-core';
+import { fixClock } from './lib-fixed-clock.mjs';
 import os from 'os';
 
 const PREVIEW = process.env.PREVIEW_URL || 'http://localhost:3022/preview/memory-orbs/';
@@ -35,6 +36,7 @@ const errors = [];
 
 async function open(query) {
   const page = await browser.newPage();
+  await fixClock(page); // 유리병은 달마다 나뉘므로 월초에 실행해도 같은 결과가 나오게 오늘을 고정한다
   await page.setViewport(IPHONE);
   photoReqs.set(page, []);
   photoBytes.set(page, { n: 0, bytes: 0 });
@@ -378,6 +380,7 @@ const waitIdle = (page, ms = 8000) => page.waitForFunction(() => window.__orbJar
 }
 for (const [scn, n] of [['empty', 0], ['one', 1]]) {
   const page = await browser.newPage();
+  await fixClock(page); // 유리병은 달마다 나뉘므로 월초에 실행해도 같은 결과가 나오게 오늘을 고정한다
   await page.setViewport(IPHONE);
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto(PREVIEW + `?tab=jar&scenario=${scn}&ui=0&birth=0`, { waitUntil: 'domcontentloaded' });
@@ -389,6 +392,7 @@ for (const [scn, n] of [['empty', 0], ['one', 1]]) {
 {
   // 저사양: CPU 6배 감속 + 가장 낮은 품질 단계 강제 → 흔들기 프레임
   const page = await browser.newPage();
+  await fixClock(page); // 유리병은 달마다 나뉘므로 월초에 실행해도 같은 결과가 나오게 오늘을 고정한다
   await page.setViewport(IPHONE);
   const cdp = await page.createCDPSession();
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
@@ -419,6 +423,7 @@ await browser.close();
 {
   const b2 = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox', '--disable-webgl', '--disable-3d-apis'] });
   const page = await b2.newPage();
+  await fixClock(page); // 유리병은 달마다 나뉘므로 월초에 실행해도 같은 결과가 나오게 오늘을 고정한다
   await page.setViewport(IPHONE);
   const errs = [];
   page.on('pageerror', (e) => errs.push(String(e)));

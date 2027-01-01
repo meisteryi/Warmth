@@ -208,7 +208,7 @@
     <div class="hero">
       <div class="badge">Apple App Store Review Guideline 5.1.1 Compliant</div>
       <h1 id="title">온기(Warmth) 개인정보 처리방침</h1>
-      <p class="date" id="date">최종 수정일 및 시행일자: 2026년 10월 14일 (v1.0)</p>
+      <p class="date" id="date">최종 수정일 및 시행일자: 2027년 1월 1일 (v1.1)</p>
     </div>
 
     <!-- 한국어 섹션 -->
@@ -228,7 +228,9 @@
           <ul>
             <li><strong>필수 항목:</strong> 닉네임(호칭), 생성/참여한 방 코드, 임의 생성된 익명 기기 식별자(UUID/User ID), 푸시 알림 수신 동의 시 웹 푸시 구독 토큰.</li>
             <li><strong>서비스 이용 중 생성되는 정보:</strong> 작성한 일기 본문(텍스트), 첨부 이미지(사진), 포스트잇 반응 데이터, 온기 온도 및 작성 일시.</li>
-            <li><strong>수집하지 않는 정보:</strong> 주민등록번호, 본인인증 정보, 위치 정보, 연락처 목록, 금융/결제 정보 등은 일체 수집하거나 저장하지 않습니다.</li>
+            <li><strong>날씨 지역(선택 사항):</strong> 사용자가 설정에서 직접 선택한 지역의 행정구역 이름과 코드, 기상청 예보 구역 번호, 설정한 시각. 설정하지 않아도 모든 기능을 이용할 수 있으며, 이 경우 기본 지역(서울)의 날씨가 적용됩니다.</li>
+            <li><strong>현재 위치로 설정하는 경우:</strong> 사용자가 [현재 위치로 설정] 버튼을 누르고 기기의 위치 권한에 동의한 때에만 기기에서 위치 정보를 일시적으로 이용해 가까운 지역을 찾습니다. 정확한 GPS 좌표는 서버로 전송하거나 저장하지 않으며, 실시간 위치 추적은 하지 않습니다.</li>
+            <li><strong>수집하지 않는 정보:</strong> 주민등록번호, 본인인증 정보, 정확한 GPS 좌표 및 이동 경로, 연락처 목록, 금융/결제 정보 등은 일체 수집하거나 저장하지 않습니다.</li>
           </ul>
         </div>
       </section>
@@ -240,6 +242,7 @@
             <li>2인 간 비밀 교환일기 방 생성, 상대방 연결 및 턴제 일기 작성·동기화 기능 제공</li>
             <li>상대방의 일기 작성 완료 알림, 콕 찌르기(노크) 실시간 푸시 알림 발송</li>
             <li>지난 일기 모아보기(서재 보관함) 및 3D 유리병 시각화 제공</li>
+            <li>사용자가 직접 선택한 지역의 날씨에 따른 화면 효과(눈 내림·쌓임 등) 제공</li>
             <li>부적절한 유해 콘텐츠 신고 접수 시 검토 및 이용 제한 조치 (Apple Review Guideline 1.2 준수)</li>
           </ul>
         </div>
@@ -251,7 +254,8 @@
           <p>
             1. 이용자의 개인정보는 <strong>교환일기 방이 유지되는 기간 동안에 한하여 보유 및 이용</strong>됩니다.<br>
             2. 사용자가 앱 내 <strong>[설정] &gt; [상대방 차단 및 연결 해제]</strong> 시 데이터 접근 권한이 즉시 차단됩니다.<br>
-            3. 사용자가 아래 고객지원 창구를 통해 일기 데이터 및 계정의 영구 삭제를 요청하는 경우, <strong>24시간 이내에 데이터베이스에서 복구 불가능한 방법으로 영구 파기</strong>합니다.
+            3. 사용자가 아래 고객지원 창구를 통해 일기 데이터 및 계정의 영구 삭제를 요청하는 경우, <strong>24시간 이내에 데이터베이스에서 복구 불가능한 방법으로 영구 파기</strong>합니다.<br>
+            4. 날씨 지역은 사용자가 언제든 [설정]에서 변경하거나 초기화할 수 있습니다. 초기화하면 지역 이름과 코드는 즉시 삭제되고, 지난 눈 기록을 이어 보여 주기 위한 예보 구역 번호의 변경 이력만 21일이 지난 뒤 자동으로 삭제됩니다. 방을 나가거나 방이 없어지면 하루 한 번 실행되는 정리 작업으로 삭제됩니다.
           </p>
         </div>
       </section>
@@ -282,6 +286,7 @@
               </tr>
             </tbody>
           </table>
+          <p>날씨 조회를 위해 기상청에는 예보 구역 번호만 전달하며, 이용자를 알아볼 수 있는 정보는 전달하지 않습니다. 선택한 지역은 상대방에게도 표시하지 않습니다.</p>
         </div>
       </section>
 
@@ -322,7 +327,9 @@
           <ul>
             <li><strong>Required:</strong> Display nickname, shared room code, random device identifier (UUID), and optional web push subscription tokens.</li>
             <li><strong>User Generated Content:</strong> Diary entries (text), optional photo attachments, sticky-note reactions, and temperature records.</li>
-            <li><strong>Not Collected:</strong> Government IDs, contacts, location, payment cards.</li>
+            <li><strong>Weather region (optional):</strong> The name and code of the administrative area you choose in Settings, its weather-service grid number, and when you set it. All features work without it; the default region (Seoul) is used instead.</li>
+            <li><strong>If you use your current location:</strong> Only when you tap “Use current location” and grant permission, your device uses its location briefly to find the nearest area. Precise GPS coordinates are never sent to or stored on our servers, and we do not track your location in real time.</li>
+            <li><strong>Not Collected:</strong> Government IDs, contacts, precise GPS coordinates or movement history, payment cards.</li>
           </ul>
         </div>
       </section>
@@ -334,6 +341,7 @@
             <li>Facilitate turn-based exchange diary writing, synchronization, and archiving between two connected partners.</li>
             <li>Deliver optional real-time push notifications when a partner writes or sends a knock.</li>
             <li>Render the 3D memory bottle visualizer and historical timeline archives.</li>
+            <li>Show on-screen weather effects, such as falling and settling snow, based on the region you choose.</li>
             <li>Review objectionable content reports and enforce community safety (App Store Guideline 1.2).</li>
           </ul>
         </div>
@@ -345,7 +353,8 @@
           <p>
             1. Data is retained only for the duration that your diary room remains active.<br>
             2. Users may disconnect at any time via <strong>[Block Partner & Disconnect]</strong>.<br>
-            3. Users may request complete, permanent erasure by emailing support, and records will be <strong>irreversibly purged within 24 hours</strong>.
+            3. Users may request complete, permanent erasure by emailing support, and records will be <strong>irreversibly purged within 24 hours</strong>.<br>
+            4. You can change or reset your weather region at any time in Settings. Resetting deletes the region name and code immediately; only the history of weather grid numbers, used to keep recent snow consistent, remains and is deleted automatically after 21 days. If you leave the room or the room is removed, the region is deleted by a daily cleanup.
           </p>
         </div>
       </section>
@@ -365,6 +374,7 @@
         <div class="card">
           <p>We do not sell personal data. We utilize trusted cloud infrastructure:</p>
           <p>• <strong>Google Cloud Platform (Firebase):</strong> Secure cloud database and storage hosting.</p>
+          <p>To look up weather, only the grid number is sent to the Korea Meteorological Administration, with nothing that identifies you. Your region is not shown to your partner.</p>
         </div>
       </section>
 
@@ -402,13 +412,13 @@
         document.getElementById('content-ko').style.display = 'block';
         document.getElementById('content-en').style.display = 'none';
         document.getElementById('title').textContent = '온기(Warmth) 개인정보 처리방침';
-        document.getElementById('date').textContent = '최종 수정일 및 시행일자: 2026년 10월 14일 (v1.0)';
+        document.getElementById('date').textContent = '최종 수정일 및 시행일자: 2027년 1월 1일 (v1.1)';
       } else {
         document.querySelector('.lang-btn:nth-child(2)').classList.add('active');
         document.getElementById('content-ko').style.display = 'none';
         document.getElementById('content-en').style.display = 'block';
         document.getElementById('title').textContent = 'Warmth Privacy Policy';
-        document.getElementById('date').textContent = 'Last Updated & Effective Date: October 14, 2026 (v1.0)';
+        document.getElementById('date').textContent = 'Last Updated & Effective Date: January 1, 2027 (v1.1)';
       }
     }
   </script>

@@ -66,7 +66,8 @@ const [h, port] = host.split(':');
 function device(name) {
   const app = initializeApp({ projectId, apiKey: 'demo-key' }, name);
   const db = F.getFirestore(app);
-  F.connectFirestoreEmulator(db, h, Number(port));
+  // 현재 보안 규칙은 로그인한 멤버만 허용하므로 실제 앱처럼 사람별 로그인으로 접속한다
+  F.connectFirestoreEmulator(db, h, Number(port), { mockUserToken: { sub: name.startsWith('device-b') ? 'auth-b' : 'auth-a' } });
   return db;
 }
 const dbA = device('device-a');
@@ -96,6 +97,7 @@ async function seedRoom(code, extra = {}) {
     status: 'MATCHED',
     currentTurn: UA,
     members: [UA, UB],
+    authMap: { 'auth-a': UA, 'auth-b': UB },
     memberInfo: {
       [UA]: { nickname: '하린', role: 'CREATOR' },
       [UB]: { nickname: '지우', role: 'PARTNER' },
