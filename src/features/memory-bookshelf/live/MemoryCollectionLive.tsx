@@ -10,6 +10,7 @@
  */
 import { useEmotionalRoom } from '@/features/emotional-memories/useEmotionalRoom';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import type { RoomData } from '@/types/diary';
 import type { JarItemStyle } from '@/features/memory-jar-3d/types';
 import { db } from '@/lib/firebase';
@@ -196,14 +197,30 @@ function LiveBookshelf({ roomCode, roomData, userName, partnerName, lang, prefs,
             }}
           />
           {highlightsEnabled && !reading && <button type="button"
-            className="absolute left-4 top-4 z-30 rounded-full border border-stone-300 bg-[#faf7f2] px-3 py-2 text-sm"
+            className="absolute left-4 top-4 z-30 rounded-full border border-stone-300 bg-[#faf7f2] px-3 py-2 text-sm shadow-xs cursor-pointer"
             onClick={() => setShowHighlights(true)}>마음에 담은 문장</button>}
-          {highlightsEnabled && showHighlights && shelf.diaries && <LiveHighlightCollection key={roomCode}
-            room={roomCode} diaries={shelf.diaries} onClose={() => setShowHighlights(false)}
-            onRead={(diary, month) => {
-              setShowHighlights(false);
-              readingApi.current?.read(bookIdOf(roomCode, 'DIARY', month), diary);
-            }} />}
+          <AnimatePresence>
+            {highlightsEnabled && showHighlights && shelf.diaries && (
+              <motion.div
+                key={`highlights-overlay-${roomCode}`}
+                initial={{ opacity: 0, y: 14, scale: 0.99 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 10, scale: 0.99 }}
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                className="absolute inset-0 z-40"
+              >
+                <LiveHighlightCollection
+                  room={roomCode}
+                  diaries={shelf.diaries}
+                  onClose={() => setShowHighlights(false)}
+                  onRead={(diary, month) => {
+                    setShowHighlights(false);
+                    readingApi.current?.read(bookIdOf(roomCode, 'DIARY', month), diary);
+                  }}
+                />
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       ) : (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-stone-500" data-testid="bookshelf-loading">
