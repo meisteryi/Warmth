@@ -2,6 +2,7 @@
 import { setWinterOverride, refreshWinter, saveSeen } from '@/features/winter/live/weather';
 import type { HomeScene, Script } from '@/features/winter/motion/homeScene';
 import { HOUR, kstDay, kstDayStart, kstHour, mergeSpans, snowAtSpans, type SnowDay, type SnowSource, type SnowSpan } from '@/features/winter/snowTimeline';
+import { SNOWMEN } from '@/features/winter/config';
 import { remainAfterMelt } from '@/features/winter/snowCurve';
 import { nearestRegion, toRegion, type Region, type RegionRow } from '@/features/winter/regions';
 import { SCENARIOS } from '../winter/scenarios';
@@ -29,12 +30,14 @@ export const CASES: Case[] = [
 ];
 
 // ── 가상 시계 ──
-export const SPEED = 5 * HOUR; // 1초에 5시간
-export interface Sim { mode: 'actual' | 'case' | 'fixed'; case: Case | null; fail: boolean; me: Region | null; partner: Region | null; fixed: { depth: number; snowing: boolean; melt: number } }
+export type Speed = 'real' | 'slow' | 'lapse';
+/** 1초에 흐르는 시간(ms) */
+export const SPEEDS: Record<Speed, number> = { real: 1000, slow: HOUR, lapse: 5 * HOUR };
+export interface Sim { speed: Speed; mode: 'actual' | 'case' | 'fixed'; case: Case | null; fail: boolean; me: Region | null; partner: Region | null; fixed: { depth: number; snowing: boolean; melt: number } }
 const spansOf = (src: SnowSource[], t: number) => mergeSpans(src, kstDay(t) - 20, kstDay(t) + 8);
 const list: Region[] = (rows as unknown as RegionRow[]).map(toRegion);
 export const PLACES = ACTUAL.places.map((p) => ({ ...p, region: list.find((r) => r.code === p.code)! }));
-export const sim: Sim = { mode: 'actual', case: null, fail: false, me: PLACES[0].region, partner: null, fixed: { depth: 6, snowing: true, melt: 0 } };
+export const sim: Sim = { speed: 'real', mode: 'actual', case: null, fail: false, me: PLACES[0].region, partner: null, fixed: { depth: 6, snowing: true, melt: 0 } };
 let base = Date.now();
 let wall = performance.now();
 let rate = 1;
@@ -72,17 +75,49 @@ setInterval(() => {
   if (!playing() || !s || attached === s) return;
   attached = s;
   const t0 = simNow();
-  const script: Script = { duration: (end - t0) / SPEED, at: () => snowAtSpans(currentSpans(), simNow()) };
+  const script: Script = { duration: (end - t0) / (rate * 1000), at: () => snowAtSpans(currentSpans(), simNow()) };
   s.play(script);
 }, 60);
-export function play(from: number, to: number) { attached = null; clock(from, SPEED / 1000, to); connect(); if (sim.mode === 'actual') setWinterOverride(state); }
+export function play(from: number, to: number) {
+  attached = null;
+  clock(from, SPEEDS[sim.speed] / 1000, to);
+  connect();
+  if (sim.mode === 'actual') setWinterOverride(state);
+  if (sim.speed === 'real') scene()?.follow(state, null);
+}
+/** 지금 시각에서 속도만 바꾼다. 끝까지 본 뒤라면 처음부터 다시 */
+export function setSpeed(v: Speed) {
+  sim.speed = v;
+  if (sim.mode !== 'case' || !sim.case) { if (v === 'real') return; sim.mode = 'case'; sim.case = TOUR; play(TOUR.from, TOUR.to); return; }
+  play(simNow() >= sim.case.to ? sim.case.from : simNow(), sim.case.to);
+}
+/** 체험 순서: 사흘 연속 눈 예보를 한 흐름으로 본다 */
+export const TOUR = CASES.find((c) => c.id === 'series')!;
+/** 눈이 이 높이만큼 쌓이는 시각 */
+const when = (depth: number) => { const sp = mergeSpans(TOUR.sources, kstDay(TOUR.from) - 2, kstDay(TOUR.to) + 2); let t = TOUR.from; while (t < TOUR.to && snowAtSpans(sp, t).depth < depth) t += HOUR / 20; return t; };
+export const STAGES = [
+  { id: 'start', label: '눈이 내리기 시작', t: at(5, 0.5) },
+  { id: 'pile', label: '쌓이는 중', t: when(5) },
+  { id: 'man', label: '눈사람이 만들어질 때', t: 0 },
+  { id: 'full', label: '가장 많이 쌓임', t: at(7, 12) },
+  { id: 'melt', label: '녹기 시작', t: at(9, 1) },
+  { id: 'late', label: '거의 녹음', t: at(9, 17) },
+];
+/** 눈사람은 높이가 기준을 넘는 순간 만들어진다. 그 직전에서 시작해 기준까지 잠깐 빠르게 보낸다 */
+const MAN = [when(SNOWMEN[0][0] - 0.3), when(SNOWMEN[1][1] + 0.4)];
+export function goStage(id: string) {
+  sim.mode = 'case'; sim.case = TOUR;
+  if (id === 'man') { attached = null; clock(MAN[0], SPEEDS[sim.speed === 'lapse' ? 'lapse' : 'slow'] * 1.5 / 1000, sim.speed === 'real' ? MAN[1] : TOUR.to); connect(); return; }
+  play(STAGES.find((s) => s.id === id)!.t, TOUR.to);
+}
+export function playTour() { sim.speed = 'lapse'; runCase(TOUR); }
 export function stopAt(t: number) { attached = null; clock(t); connect(); const s = scene(); if (s) { s.follow(state, null); } }
 export function runCase(c: Case) { sim.mode = 'case'; sim.case = c; play(c.from, c.to); }
 export function setFixed(f: Partial<Sim['fixed']>) { sim.mode = 'fixed'; Object.assign(sim.fixed, f); attached = null; clock(simNow()); connect(); scene()?.follow(state, null); }
 export function showActual() { sim.mode = 'actual'; sim.case = null; attached = null; clock(Date.now()); connect(); scene()?.follow(state, null); }
 export function setPlace(k: 'me' | 'partner', code: string) { sim[k] = PLACES.find((p) => p.code === code)?.region ?? null; showActual(); }
 export function toggleFail() { sim.fail = !sim.fail; }
-export function playActual() { sim.mode = 'actual'; play(ACTUAL.fetchedAt, ACTUAL.fetchedAt + 120 * HOUR); }
+export function playActual() { if (sim.speed === 'real') sim.speed = 'lapse'; sim.mode = 'actual'; play(ACTUAL.fetchedAt, ACTUAL.fetchedAt + 120 * HOUR); }
 /** 마지막으로 본 모습을 남기고 시간을 건너뛴다 (앱을 닫았다가 다시 여는 상황) */
 export function leaveFor(hours: number) {
   const c = scene()?.current ?? state();
@@ -119,4 +154,5 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   throw new TypeError('preview: network disabled');
 };
 export { nearestRegion };
-connect();
+// 실제 눈 예보가 없어도 처음부터 눈이 내리는 모습으로 연다
+goStage('pile');

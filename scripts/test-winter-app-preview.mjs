@@ -1,8 +1,10 @@
 /** 검수용 페이지(실제 앱 화면 + 시뮬레이션) 점검:  node scripts/test-winter-app-preview.mjs [폴더] */
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import puppeteer from 'puppeteer-core';
 const dir = path.resolve(process.argv[2] || '.preview-shots/winter-app'); const OUT = path.resolve('.preview-shots/app-preview'); fs.mkdirSync(OUT, { recursive: true });
+/** 배포할 때와 같은 보안 헤더를 붙여 시험한다 */
+const heads = Object.fromEntries((JSON.parse(fs.readFileSync('vercel.json', 'utf8')).headers?.[0]?.headers ?? []).map((h) => [h.key, h.value]));
 const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', png: 'image/png', webp: 'image/webp' };
-const srv = http.createServer((q, r) => { const f = path.join(dir, decodeURIComponent(q.url.split('?')[0]).replace(/\/$/, '/index.html')); if (!f.startsWith(dir) || !fs.existsSync(f)) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'content-type': types[f.split('.').pop()] ?? 'application/octet-stream' }); fs.createReadStream(f).pipe(r); });
+const srv = http.createServer((q, r) => { const f = path.join(dir, decodeURIComponent(q.url.split('?')[0]).replace(/\/$/, '/index.html')); if (!f.startsWith(dir) || !fs.existsSync(f)) { r.writeHead(404); return r.end(); } r.writeHead(200, { ...heads, 'content-type': types[f.split('.').pop()] ?? 'application/octet-stream' }); fs.createReadStream(f).pipe(r); });
 await new Promise((r) => srv.listen(0, '127.0.0.1', r)); const base = `http://127.0.0.1:${srv.address().port}/`;
 let bad = 0, n = 0; const check = (t, ok, d = '') => { n++; if (!ok) bad++; console.log(`${ok ? '✅' : '❌'} ${t}${d ? ' — ' + d : ''}`); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -14,7 +16,7 @@ const tap = async (id) => { await p.waitForSelector(`[data-testid="${id}"]`, { t
 const line = () => p.$eval('[data-testid="sim-line"]', (e) => e.textContent).catch(() => '');
 const open = async () => { if (!(await p.$('[data-testid="sim-panel"]'))) await tap('sim-open'); };
 const close = async () => { if (await p.$('[data-testid="sim-close"]')) await tap('sim-close'); };
-const pick = async (c) => { await open(); await tap('sim-tab-case'); await tap(`case-${c}`); await close(); };
+const pick = async (c) => { await open(); await tap('sim-tab-case'); await tap('speed-lapse'); await tap(`case-${c}`); await close(); };
 const cur = () => p.evaluate(() => window.__winterApp?.current ?? null);
 /** 쌓이는 동안 카드 세 장의 눈 픽셀을 매 프레임 비교한다 */
 const probe = (sec) => new Promise((done) => {
@@ -36,6 +38,18 @@ try {
   check('실제 앱 홈까지 진입', await until(() => !document.querySelector('[data-winter-seal]') && document.querySelectorAll('[data-snow-card]').length >= 4));
   check('오늘의 질문 · 감사일기 카드 포함', await until(() => document.querySelectorAll('[data-testid="daily-question-card"],[data-testid="gratitude-card"]').length === 2), await p.evaluate(() => [...document.querySelectorAll('[data-testid$=card]')].map((e) => e.dataset.testid).join()));
   if (process.env.DEBUG) throw new Error('debug stop');
+  // 처음 여는 사람이 만나는 모습: 실제 예보와 관계없이 눈이 내린다
+  check('처음부터 눈이 내리는 홈', await until(() => window.__winterApp?.current.snowing && window.__winterApp.current.depth > 4), JSON.stringify(await cur()));
+  await sleep(1500); await p.screenshot({ path: `${OUT}/first.png` });
+  const d0 = (await cur()).depth; await sleep(1500); check('실제 속도: 몇 초 사이 높이가 거의 그대로', Math.abs((await cur()).depth - d0) < 0.02);
+  await open(); await sleep(200); await p.screenshot({ path: `${OUT}/tour.png` }); await tap('stage-man'); await sleep(9000); await p.screenshot({ path: `${OUT}/man.png` });
+  check('눈사람이 만들어지는 순간: 기준 높이를 지나감', (await cur()).depth > 9, JSON.stringify(await cur()));
+  await open(); await tap('stage-melt'); check('녹는 순간으로 이동', await until(() => { const s = window.__winterApp?.current; return s && !s.snowing && s.depth > 12; }), await line());
+  await open(); await tap('stage-start'); await open(); await tap('speed-slow'); await close(); const d1 = (await cur()).depth; await sleep(3000); const d2 = (await cur()).depth; check('1초에 1시간', d2 - d1 > 0.9 && d2 - d1 < 2.6, (d2 - d1).toFixed(2) + 'px / 3초');
+  await open(); await tap('tour-play'); { let mx = 0, melted = false; const t = Date.now(); while (Date.now() - t < 26000 && !melted) { const s = await cur(); if (s) { mx = Math.max(mx, s.depth); melted = mx > 17 && s.depth < 1; } await sleep(100); } check('타임랩스: 내림 → 18px → 모두 녹음', mx > 17.8 && melted, mx.toFixed(1)); }
+  await tap('sim-hide'); check('패널 숨기기: 안내가 사라진 뒤 아무것도 남지 않음', await until(() => !document.querySelector('[data-testid^="sim-"]'), 6000)); await p.screenshot({ path: `${OUT}/hidden.png` });
+  for (let i = 0; i < 3; i++) { await p.touchscreen.tap(195, 20); await sleep(120); } check('위쪽을 세 번 누르면 패널이 돌아옴', await until(() => Boolean(document.querySelector('[data-testid="sim-open"]')), 3000));
+  await open(); await tap('sim-tab-actual'); await tap('sim-now'); await sleep(500);
   check('지금 실제 상태 표시', /월 .*일/.test(await line()), await line());
   // 지역 설정 → 실제 예보 반영 (서산: 오늘도 눈)
   await p.evaluate(() => [...document.querySelectorAll('header button')].pop().click()); await until(() => Boolean(document.querySelector('[data-testid="region-toggle"]'))); await tap('region-toggle');

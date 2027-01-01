@@ -19,6 +19,7 @@ SAMPLE_DIARIES.slice(0, 3).forEach((d, i) => {
 });
 try {
   for (const [k, v] of Object.entries({ warmth_user_uid: A, warmth_active_room_code: ROOM, warmth_active_user_name: '하린', warmth_active_partner_name: '지우', warmth_active_user_role: 'CREATOR', warmth_onboarding_done: 'true', warmth_google_banner_dismissed: '1' })) localStorage.setItem(k, v);
+  sessionStorage.setItem('warmth_dismiss_notif_banner', 'true');
 } catch {}
 document.documentElement.dataset.winter = '1';
 

@@ -1,10 +1,10 @@
 'use client';
 /** [검수 전용] 실제 앱 위에 띄우는 시뮬레이션 패널 */
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronDown, RotateCcw, SlidersHorizontal, Square } from 'lucide-react';
+import { ChevronDown, EyeOff, SlidersHorizontal, Square } from 'lucide-react';
 import { HOUR } from '@/features/winter/snowTimeline';
 import type { SnowLevel } from '@/features/winter/motion/snowfall';
-import { ACTUAL, CASES, label, leaveFor, nearestPlace, PLACES, playing, runCase, scene, setFixed, sim, simNow, stopAt, showActual, setPlace, toggleFail, playActual } from './sim';
+import { ACTUAL, CASES, goStage, label, leaveFor, nearestPlace, PLACES, playing, playTour, runCase, scene, setFixed, setSpeed, sim, simNow, STAGES, stopAt, showActual, setPlace, toggleFail, playActual, type Speed } from './sim';
 
 const Chip = ({ on, ...p }: { on?: boolean } & React.ButtonHTMLAttributes<HTMLButtonElement>) => (
   <button type="button" aria-pressed={on} {...p} className={`min-h-[40px] px-3.5 rounded-full border text-[13.5px] whitespace-nowrap active:scale-95 transition ${on ? 'bg-[#6B1724] border-[#6B1724] text-white' : 'bg-white border-[#d9cdbd] text-stone-700'}`} />
@@ -16,18 +16,36 @@ const day = (d: string) => `${Number(d.slice(4, 6))}/${Number(d.slice(6, 8))}`;
 export default function Panel({ restart }: { restart: () => void }) {
   const [open, setOpen] = useState(false);
   const [, bump] = useState(0);
-  const [tab, setTab] = useState<'actual' | 'case' | 'fixed'>('actual');
+  const [tab, setTab] = useState<'tour' | 'actual' | 'case' | 'fixed'>('tour');
+  const [hidden, setHidden] = useState(false);
+  const [tip, setTip] = useState(false);
   const [level, setLevel] = useState<SnowLevel>('normal');
   const line = useRef<HTMLParagraphElement>(null);
   const redraw = () => bump((n) => n + 1);
   useEffect(() => { const t = setInterval(() => { if (line.current) line.current.textContent = label(); const s = scene(); if (s && s.snow.level !== level) s.snow.level = level; }, 120); return () => clearInterval(t); }, [level]);
+  // 숨긴 동안: 화면 맨 위를 빠르게 세 번 누르면 다시 나온다
+  useEffect(() => {
+    if (!hidden) return;
+    let taps: number[] = [];
+    const t = setTimeout(() => setTip(false), 4000);
+    const f = (e: PointerEvent) => {
+      if (e.clientY > 90) { taps = []; return; }
+      taps = [...taps.filter((x) => e.timeStamp - x < 1200), e.timeStamp];
+      if (taps.length >= 3) { setHidden(false); setTip(false); }
+    };
+    window.addEventListener('pointerdown', f, true);
+    return () => { clearTimeout(t); window.removeEventListener('pointerdown', f, true); };
+  }, [hidden]);
+  const hide = () => { setOpen(false); setHidden(true); setTip(true); };
   const act = (f: () => void, close = true) => () => { f(); redraw(); if (close) setOpen(false); };
   const reopen = (h: number) => act(() => { leaveFor(h); restart(); });
+  const speeds = <Row title="시간이 흐르는 속도">{([['real', '실제 속도'], ['slow', '1초에 1시간'], ['lapse', '타임랩스']] as [Speed, string][]).map(([k, t]) => <Chip key={k} on={sim.speed === k} data-testid={`speed-${k}`} onClick={act(() => setSpeed(k), false)}>{t}</Chip>)}</Row>;
 
+  if (hidden) return tip ? <p data-testid="sim-tip" className="fixed z-[300] left-4 right-4 bottom-[calc(env(safe-area-inset-bottom,0px)+16px)] mx-auto max-w-[360px] rounded-2xl bg-[#2C2A29]/90 px-4 py-3 text-center text-[13.5px] leading-relaxed text-white font-sans-ui pointer-events-none break-keep">패널을 숨겼어요. 화면 맨 위를 빠르게 세 번 누르면 다시 나와요.</p> : null;
   if (!open) return (
     <div className="fixed z-[300] right-2 bottom-[calc(env(safe-area-inset-bottom,0px)+8px)] flex items-center gap-1.5 rounded-full border border-[#E8DFD3] bg-[#FFFDF9]/95 pl-3.5 pr-1 py-1 shadow-lg font-sans-ui max-w-[calc(100vw-16px)]">
       <p ref={line} data-testid="sim-line" className="text-[12px] text-stone-600 tabular-nums whitespace-nowrap overflow-hidden text-ellipsis" />
-      {sim.mode === 'case' && <Icon aria-label="다시 재생" data-testid="sim-replay" onClick={act(() => runCase(sim.case!))}><RotateCcw className="w-4 h-4" /></Icon>}
+      <Icon aria-label="검수 패널 숨기기" data-testid="sim-hide" onClick={hide}><EyeOff className="w-4 h-4" /></Icon>
       <Icon aria-label="검수 패널 열기" data-testid="sim-open" onClick={() => setOpen(true)}><SlidersHorizontal className="w-4 h-4" /></Icon>
     </div>
   );
@@ -35,12 +53,18 @@ export default function Panel({ restart }: { restart: () => void }) {
     <div data-testid="sim-panel" className="fixed z-[300] left-2 right-2 bottom-[calc(env(safe-area-inset-bottom,0px)+8px)] lg:left-auto lg:right-4 lg:w-[400px] rounded-3xl border border-[#E8DFD3] bg-[#FFFDF9] shadow-xl font-sans-ui text-stone-800">
       <div className="flex items-center gap-1.5 p-2">
         <div className="flex rounded-full bg-[#F1EAE0] p-1 flex-1">
-          {([['actual', '실제 예보'], ['case', '상황 재생'], ['fixed', '높이 고정']] as const).map(([k, t]) => <button key={k} type="button" data-testid={`sim-tab-${k}`} aria-pressed={tab === k} onClick={() => setTab(k)} className={`flex-1 min-h-[36px] rounded-full text-[13px] whitespace-nowrap ${tab === k ? 'bg-[#6B1724] text-white' : 'text-stone-600'}`}>{t}</button>)}
+          {([['tour', '체험'], ['case', '상황별'], ['fixed', '높이'], ['actual', '예보']] as const).map(([k, t]) => <button key={k} type="button" data-testid={`sim-tab-${k}`} aria-pressed={tab === k} onClick={() => setTab(k)} className={`flex-1 min-h-[36px] rounded-full text-[13px] whitespace-nowrap ${tab === k ? 'bg-[#6B1724] text-white' : 'text-stone-600'}`}>{t}</button>)}
         </div>
         <Icon aria-label="검수 패널 닫기" data-testid="sim-close" onClick={() => setOpen(false)}><ChevronDown className="w-5 h-5" /></Icon>
       </div>
       <p ref={line} className="px-4 pb-2 min-h-[24px] text-[12.5px] text-stone-600 tabular-nums" />
       <div className="px-3 pb-3 space-y-3 max-h-[46dvh] lg:max-h-[70dvh] overflow-y-auto overscroll-contain">
+        {tab === 'tour' && <>
+          <p className="text-[13px] leading-relaxed text-stone-600 break-keep">가상 커플의 온기예요. 무엇을 눌러도 실제 기록은 바뀌지 않아요.</p>
+          <button type="button" data-testid="tour-play" onClick={act(playTour)} className="w-full min-h-[46px] rounded-full bg-[#6B1724] text-white text-[14.5px] active:scale-[0.99] transition">눈 내림부터 녹을 때까지 한 번에 보기</button>
+          <Row title="보고 싶은 순간으로">{STAGES.map((s) => <Chip key={s.id} data-testid={`stage-${s.id}`} onClick={act(() => goStage(s.id))}>{s.label}</Chip>)}</Row>
+          {speeds}
+        </>}
         {tab === 'actual' && <>
           <p className="text-[13px] leading-relaxed text-stone-600">{new Date(ACTUAL.fetchedAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })}에 기상청에서 받은 실제 예보입니다. 전국 {PLACES.length}곳을 담아 두었고, 설정에서 다른 동네를 고르면 가장 가까운 곳의 예보를 씁니다.</p>
           {([['me', '내 날씨 지역 (A)'], ['partner', '상대방 지역 (B)']] as const).map(([k, t]) => (
@@ -53,7 +77,8 @@ export default function Panel({ restart }: { restart: () => void }) {
           <Row title="시각"><Chip on={sim.mode === 'actual' && !playing()} data-testid="sim-now" onClick={act(showActual)}>지금 실제 상태</Chip><Chip data-testid="sim-actual-play" onClick={act(playActual)}>앞으로 5일 빨리 보기</Chip></Row>
         </>}
         {tab === 'case' && <>
-          <p className="text-[13px] leading-relaxed text-stone-600">가상 예보입니다. 1초에 5시간씩 흐릅니다.</p>
+          <p className="text-[13px] leading-relaxed text-stone-600">가상 예보입니다. 누르면 아래에서 고른 속도로 흐릅니다.</p>
+          {speeds}
           {([['one', '예보 상황'], ['two', '두 사람의 지역'], ['etc', '지역 변경과 장애']] as const).map(([g, t]) => <Row key={g} title={t}>{CASES.filter((c) => c.group === g).map((c) => <Chip key={c.id} data-testid={`case-${c.id}`} on={sim.mode === 'case' && sim.case?.id === c.id} onClick={act(() => runCase(c), false)}>{c.label}</Chip>)}</Row>)}
           {sim.mode === 'case' && sim.case && <>
             <p data-testid="case-note" className="text-[13px] leading-relaxed text-stone-700">{sim.case.note}</p>

@@ -73,6 +73,10 @@ fs.writeFileSync(path.join(out, 'app.css'), r.css.replace(/url\((['"]?)\/winter\
 fs.mkdirSync(path.join(out, 'winter'), { recursive: true });
 for (const f of fs.readdirSync('public/winter')) fs.copyFileSync(`public/winter/${f}`, path.join(out, 'winter', f));
 fs.copyFileSync('public/icon-512.png', path.join(out, 'icon-512.png'));
+// 바닥글의 처리방침 링크
+fs.mkdirSync(path.join(out, 'privacy'), { recursive: true });
+// 보안 헤더가 문서 안 스크립트를 막으므로 언어 단추 없이 한국어만 보여 준다
+fs.writeFileSync(path.join(out, 'privacy/index.html'), fs.readFileSync('docs/privacy.html', 'utf8').replace(/<button class="lang-btn[\s\S]*?<\/button>/g, '').replace(/<script>[\s\S]*?<\/script>/g, ''));
 // 절대 경로 그림(/icon-512.png 등)은 이 페이지 옆의 파일로 바꾼다
 const js = path.join(out, 'app.js');
 fs.writeFileSync(js, fs.readFileSync(js, 'utf8').replace(/(["'`])\/icon-512\.png/g, '$1icon-512.png'));
