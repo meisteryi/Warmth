@@ -37,7 +37,6 @@ const MOVE_CANCEL_PX = 10;
 export function HighlightedText({ diaryId, text, viewerId, canHighlight, highlights, names, onSave, onDelete }: Props) {
   const body = useRef<HTMLSpanElement>(null);
   const safeArea = useRef<HTMLSpanElement>(null);
-  const asideRef = useRef<HTMLElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const handlesRef = useRef<HTMLDivElement>(null);
   const pendingChoice = useRef<Selection | null>(null);
@@ -80,10 +79,13 @@ export function HighlightedText({ diaryId, text, viewerId, canHighlight, highlig
   }, [text, highlights]);
 
   useEffect(() => {
-    if (opened.length > 0) {
-      asideRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }
-  }, [opened]);
+    if (opened.length === 0) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpened([]);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [opened.length]);
 
   // Desktop / fine-pointer: native selectionchange listener
   useEffect(() => {
@@ -511,26 +513,57 @@ export function HighlightedText({ diaryId, text, viewerId, canHighlight, highlig
       </>}
     </div>, document.body)}
     {error && <p role="status">문장을 담지 못했어요. 다시 선택해 주세요.</p>}
-    <AnimatePresence>
-      {openedHighlights.length > 0 && (
-        <motion.aside
-          key="highlight-note-card"
-          ref={asideRef}
-          aria-label="문장 하이라이트"
-          initial={{ opacity: 0, y: -8, scale: 0.98 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: -8, scale: 0.97 }}
-          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-          className="my-4 rounded-xl border border-stone-300 bg-[#fffaf1] p-4 text-sm text-[#292524] shadow-xs font-sans-ui origin-top"
-        >
-          <div className="flex items-center justify-between mb-1">
-            <span className="text-xs font-medium text-stone-500">마음에 담은 문장</span>
-            <button type="button" className="text-xs text-stone-500 hover:text-stone-800 underline cursor-pointer" onClick={() => setOpened([])}>닫기</button>
-          </div>
-          {openedHighlights.map((item) => <HighlightNote key={item.id} item={item} name={names[item.creatorId]} editable={item.creatorId === viewerId && canHighlight} onSave={onSave} onDelete={handleDelete} />)}
-        </motion.aside>
-      )}
-    </AnimatePresence>
+    {typeof document !== 'undefined' && createPortal(
+      <AnimatePresence>
+        {openedHighlights.length > 0 && (
+          <motion.div
+            key="highlight-drawer-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.22, ease: 'easeOut' }}
+            onClick={() => setOpened([])}
+            className="fixed inset-0 z-[90] flex items-end justify-center bg-stone-950/35 backdrop-blur-[1px] sm:p-4"
+          >
+            <motion.aside
+              key="highlight-drawer-panel"
+              role="dialog"
+              aria-modal="true"
+              aria-label="문장 하이라이트"
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{ type: 'spring', damping: 32, stiffness: 360, mass: 0.9 }}
+              onClick={(event) => event.stopPropagation()}
+              className="w-full max-w-lg max-h-[82dvh] overflow-y-auto rounded-t-3xl sm:rounded-2xl border-t border-x sm:border border-[#E8DFD3] bg-[#FFFDF9] px-5 pt-3 pb-[max(env(safe-area-inset-bottom,0px),1.25rem)] text-sm text-[#292524] shadow-2xl font-sans-ui"
+            >
+              <div className="w-10 h-1 rounded-full bg-stone-300/80 mx-auto mb-3" aria-hidden="true" />
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-xs font-semibold text-stone-500">마음에 담은 문장</span>
+                <button
+                  type="button"
+                  className="text-xs font-medium text-stone-500 hover:text-stone-800 px-2 py-1 -mr-2 rounded-lg hover:bg-stone-100 transition-colors cursor-pointer"
+                  onClick={() => setOpened([])}
+                >
+                  닫기
+                </button>
+              </div>
+              {openedHighlights.map((item) => (
+                <HighlightNote
+                  key={item.id}
+                  item={item}
+                  name={names[item.creatorId]}
+                  editable={item.creatorId === viewerId && canHighlight}
+                  onSave={onSave}
+                  onDelete={handleDelete}
+                />
+              ))}
+            </motion.aside>
+          </motion.div>
+        )}
+      </AnimatePresence>,
+      document.body,
+    )}
   </>;
 }
 

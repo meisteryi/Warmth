@@ -801,9 +801,9 @@ export default function BookshelfView(p: BookshelfViewProps) {
     <div className="relative w-full h-full overflow-hidden select-none" data-testid="bookshelf-view" data-phase={phase} data-year={shownYear} data-ready={ready ? '1' : '0'}>
       <div ref={hostRef} className="absolute inset-0" />
 
-      {/* 연도 선택 */}
-      {!p.gallery && years.length > 1 && (
-        <div className="absolute top-3 left-3 right-48 z-10 flex gap-1.5 overflow-x-auto no-scrollbar" data-testid="bookshelf-years">
+      {/* 연도 선택 (우측 상단 왁스·구슬·책장 스위치 아래 배치) */}
+      {!p.gallery && phase === 'idle' && years.length > 1 && (
+        <div className="absolute top-16 right-4 z-10 flex max-w-[calc(100%-2rem)] justify-end gap-1.5 overflow-x-auto no-scrollbar" data-testid="bookshelf-years">
           {years.map((y) => (
             <button
               key={y}
