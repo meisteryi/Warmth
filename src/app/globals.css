@@ -402,3 +402,22 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
 .animate-marquee:hover {
   animation-play-state: paused;
 }
+
+/* 겨울 스플래시 첫 장면 (12~2월에만 보이며, 움직임이 준비되면 같은 모습의 캔버스로 바뀐다) */
+.winter-poster { display: none; position: absolute; pointer-events: none; }
+html[data-winter] .winter-poster {
+  display: block;
+  left: -20px;
+  top: -30px;
+  width: 160px;
+  height: 160px;
+  background: url('/winter/splash-96.webp') 0 0 / 160px 160px no-repeat;
+}
+@media (min-width: 640px) {
+  html[data-winter] .winter-poster {
+    width: 176px;
+    height: 176px;
+    background-image: url('/winter/splash-112.webp');
+    background-size: 176px 176px;
+  }
+}

@@ -77,6 +77,8 @@
 	<string>교환일기에 추억 사진을 첨부하기 위해 사진 보관함 접근 권한이 필요합니다.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>완성된 교환일기와 편지를 저장하기 위해 사진 보관함 접근 권한이 필요합니다.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>설정에서 '현재 위치로 설정'을 누르면 날씨 지역을 찾는 데 한 번만 사용하며, 정확한 위치는 저장하지 않습니다.</string>
 	<key>NSMotionUsageDescription</key>
 	<string>스마트폰을 흔들어 3D 유리병 안의 실링 왁스를 섞기 위해 모션 센서 권한이 필요합니다.</string>
 </dict>

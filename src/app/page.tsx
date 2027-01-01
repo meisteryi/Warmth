@@ -26,6 +26,9 @@ import {
 } from '@/features/daily-discovery/live/DailyQuestionLive';
 import { getLiveCopy } from '@/features/daily-discovery/copy';
 import { GratitudeHome, GratitudeLibrary, GratitudeSettings, WEEKLY_GRATITUDE_ENABLED } from '@/features/weekly-gratitude/live/GratitudeLive';
+import { WinterHome } from '@/features/winter/live/WinterHome';
+import { WinterSeal, WinterSplash } from '@/features/winter/live/WinterSplash';
+import { WeatherRegionSettings } from '@/features/winter/live/WeatherRegionSettings';
 import dynamic from 'next/dynamic';
 
 // 추억 감상 [왁스 | 구슬 | 책장] — 책장은 NEXT_PUBLIC_MEMORY_BOOKSHELF_ENABLED=false 면 기존 화면과 같다
@@ -1650,12 +1653,14 @@ export default function HomePage() {
         <div className="w-full h-8" />
         <div className="flex flex-col items-center text-center space-y-4">
           <div className="relative">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src="/icon-512.png"
-              alt="온기"
-              className="w-24 h-24 sm:w-28 sm:h-28 rounded-[24px] sm:rounded-[28px] object-cover shadow-xl shadow-stone-900/15 border border-[#E6DDD0]/80"
-            />
+            <WinterSeal>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/icon-512.png"
+                alt="온기"
+                className="w-24 h-24 sm:w-28 sm:h-28 rounded-[24px] sm:rounded-[28px] object-cover shadow-xl shadow-stone-900/15 border border-[#E6DDD0]/80"
+              />
+            </WinterSeal>
           </div>
           <div className="space-y-1.5 pt-1">
             <h1 className="font-serif-warm font-bold text-3xl sm:text-4xl text-stone-900 tracking-wider">
@@ -1719,12 +1724,14 @@ export default function HomePage() {
             <div className="w-full h-8" />
             <div className="flex flex-col items-center text-center space-y-4">
               <div className="relative">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src="/icon-512.png"
-                  alt="온기"
-                  className="w-24 h-24 sm:w-28 sm:h-28 rounded-[24px] sm:rounded-[28px] object-cover shadow-xl shadow-stone-900/15 border border-[#E6DDD0]/80"
-                />
+                <WinterSeal>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/icon-512.png"
+                    alt="온기"
+                    className="w-24 h-24 sm:w-28 sm:h-28 rounded-[24px] sm:rounded-[28px] object-cover shadow-xl shadow-stone-900/15 border border-[#E6DDD0]/80"
+                  />
+                </WinterSeal>
               </div>
               <div className="space-y-1.5 pt-1">
                 <h1 className="font-serif-warm font-bold text-3xl sm:text-4xl text-stone-900 tracking-wider">
@@ -1740,6 +1747,7 @@ export default function HomePage() {
                 둘만의 다정한 아날로그 교환일기
               </p>
             </div>
+            <WinterSplash roomCode={activeRoomCode} />
           </motion.div>
         )}
       </AnimatePresence>
@@ -1766,6 +1774,9 @@ export default function HomePage() {
         isTodayDiaryWritten={hasMyQuotaBeenUsedToday}
         countdownFormatted={countdown.formatted}
       />
+
+      {/* 겨울: 홈 카드 위의 눈 (카드와 분리된 장식 레이어) */}
+      <WinterHome mainRef={mainRef} roomCode={activeRoomCode} active={uiState === 'VIEW_HOME' && Boolean(activeRoomCode)} />
 
       {/* 메인 뷰 컨테이너 (상단바 고정 및 내부 독립 스크롤) */}
       <main
@@ -2148,6 +2159,7 @@ export default function HomePage() {
                     onToast={showToast}
                   />
                   <GratitudeSettings roomCode={activeRoomCode} roomData={roomData} userName={userName} onToast={showToast} />
+                  <WeatherRegionSettings roomCode={activeRoomCode} onToast={showToast} />
                 </>
               ) : null}
             />

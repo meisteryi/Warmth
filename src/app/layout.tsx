@@ -35,6 +35,7 @@ export const viewport: Viewport = {
 };
 
 import { LanguageProvider } from "@/lib/i18n";
+import { WINTER_HEAD_SCRIPT } from "@/features/winter/flags";
 
 export default function RootLayout({
   children,
@@ -46,6 +47,7 @@ export default function RootLayout({
       <head>
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+        {WINTER_HEAD_SCRIPT && <script dangerouslySetInnerHTML={{ __html: WINTER_HEAD_SCRIPT }} />}
       </head>
       <body
         suppressHydrationWarning

@@ -276,6 +276,7 @@ export default function HomeView({
         initial={{ opacity: 0, y: 15 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.5, ease: 'easeOut' }}
+        data-snow-card="days"
         className="relative overflow-hidden rounded-3xl p-6 sm:p-8 bg-gradient-to-br from-[#FFFDF9] via-[#FAF6EE] to-[#F5ECE0] border border-[#E8DFD3] shadow-lg paper-texture"
       >
         <div className="relative z-10 flex flex-col items-center text-center">
@@ -360,6 +361,7 @@ export default function HomeView({
       {monthlyRecapBannerInfo.isLastDayOfMonth && (
         <motion.button
           type="button"
+          data-snow-card="recap"
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.45, ease: 'easeOut' }}
@@ -428,6 +430,7 @@ export default function HomeView({
         initial={{ opacity: 0, y: 15 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.5, delay: 0.1, ease: 'easeOut' }}
+        data-snow-card="diary"
         className="rounded-3xl p-5 sm:p-6 bg-white border border-[#E8DFD3] shadow-md paper-texture space-y-4"
       >
         <div className="flex items-center justify-between border-b border-[#E8DFD3]/70 pb-3 gap-2">
@@ -765,6 +768,7 @@ export default function HomeView({
           initial={{ opacity: 0, y: 15 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.5, delay: 0.2, ease: 'easeOut' }}
+          data-snow-card="prompt"
           className="rounded-3xl p-5 bg-[#FAF7F2] border border-[#E8DFD3] shadow-xs paper-texture flex flex-col justify-between"
         >
           <div>
@@ -810,6 +814,7 @@ export default function HomeView({
             soundEngine.playPaperRustle();
             onOpenArchive();
           }}
+          data-snow-card="archive"
           className="rounded-3xl p-5 bg-[#FAF7F2] border border-[#E8DFD3] shadow-xs paper-texture flex flex-col justify-between hover:border-[#6B1724]/40 hover:shadow-md transition-all cursor-pointer group"
         >
           <div>

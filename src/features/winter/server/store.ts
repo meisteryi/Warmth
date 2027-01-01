@@ -1,0 +1,173 @@
+/**
+ * 겨울 날씨 저장소 (서버 전용). 아래 컬렉션은 기존 규칙의 '기본 거부'에 걸려 앱에서 직접 읽거나 쓸 수 없다.
+ *   winterGrids/{nx_ny}   격자별 눈 기록 (모든 커플 공용, 개인정보 없음)
+ *   winterRooms/{방코드}  두 사람이 고른 지역과, 기준 격자가 바뀐 이력
+ *   winterMeta/usage      오늘의 기상청 호출 수
+ */
+import type { Firestore } from 'firebase-admin/firestore';
+import { DEFAULT_GRID } from '../regions';
+import { kstDay, LOOKBACK_DAYS, mergeSpans, type SnowSource, type SnowSpan } from '../snowTimeline';
+import { applyForecast, applyObservation, dueWork, gridDays, isSettledToday, KEEP_DAYS, prune, type GridDoc } from './grid';
+import { fetchKma, judgeForecast, judgeObservation, kstStamp, KmaError, type KmaFetch } from './kma';
+
+const LEASE = 45000;
+/** 기존 날씨 앱과 같은 키를 쓰므로, 남은 호출이 이보다 적으면 온기가 먼저 멈춘다 */
+const RESERVE = 3000;
+/** 온기가 하루에 쓸 수 있는 최대 호출 수 */
+export const DAILY_CAP = 3000;
+
+export interface MemberRegion { code: string; full: string; grid: string; at: number }
+export interface WinterRoom { members?: Record<string, MemberRegion>; history?: { at: number; grids: string[] }[] }
+export type RefreshResult = 'fresh' | 'busy' | 'waiting' | 'capped' | 'updated' | 'partial' | 'failed';
+
+const blank = (id: string): GridDoc => { const [nx, ny] = id.split('_').map(Number); return { nx, ny, days: {} }; };
+const running = new Map<string, Promise<RefreshResult>>();
+
+/** 새 발표가 있을 때만 기상청을 부른다. 같은 서버 안의 동시 요청은 합치고, 서버가 여러 대면 임대 시각으로 한 곳만 부른다 */
+export function refreshGrid(db: Firestore, id: string, now = Date.now(), call: KmaFetch = fetchKma): Promise<RefreshResult> {
+  const cur = running.get(id);
+  if (cur) return cur;
+  const p = doRefresh(db, id, now, call).finally(() => running.delete(id));
+  running.set(id, p);
+  return p;
+}
+
+async function doRefresh(db: Firestore, id: string, now: number, call: KmaFetch): Promise<RefreshResult> {
+  const ref = db.collection('winterGrids').doc(id);
+  const meter = db.collection('winterMeta').doc('usage');
+  const today = kstStamp(now).slice(0, 8);
+  const claim = await db.runTransaction(async (tx) => {
+    const [s, m] = await Promise.all([tx.get(ref), tx.get(meter)]);
+    const g = (s.data() as GridDoc | undefined) ?? blank(id);
+    const due = dueWork(g, now);
+    if (!due.forecast && !due.observe.length) return 'fresh' as const;
+    if ((g.leaseUntil ?? 0) > now) return 'busy' as const;
+    if ((g.retryAt ?? 0) > now) return 'waiting' as const;
+    const u = m.data() as { date?: string; calls?: number; left?: number | null } | undefined;
+    if (u?.date === today && ((u.calls ?? 0) >= DAILY_CAP || (u.left ?? Infinity) < RESERVE)) return 'capped' as const;
+    tx.set(ref, { ...g, leaseUntil: now + LEASE });
+    return { g, due };
+  });
+  if (typeof claim === 'string') return claim;
+
+  const { g, due } = claim;
+  let calls = 0;
+  let left: number | null = null;
+  let failed = 0;
+  let code = '';
+  const ask = async <T>(op: Parameters<KmaFetch>[0], stamp: string, read: (items: Awaited<ReturnType<KmaFetch>>['items']) => T): Promise<T | undefined> => {
+    calls++;
+    try {
+      const r = await call(op, stamp, g.nx, g.ny);
+      if (r.left !== null) left = left === null ? r.left : Math.min(left, r.left);
+      return read(r.items);
+    } catch (e) {
+      failed++;
+      code = e instanceof KmaError ? e.code : 'ERROR';
+      return undefined;
+    }
+  };
+  const verdict = due.forecast ? await ask('getVilageFcst', due.forecast, (i) => judgeForecast(i, today)) : undefined;
+  // 방금 받은 예보로 오늘이 눈으로 확정됐다면 실황은 건너뛴다
+  const mid = verdict && due.forecast ? applyForecast(g, due.forecast, verdict, now) : g;
+  const seen: [string, ReturnType<typeof judgeObservation>][] = [];
+  if (!isSettledToday(mid, now)) for (const h of due.observe) {
+    const s = await ask('getUltraSrtNcst', h, judgeObservation);
+    // 한 번 실패하면 이번에는 그만둔다. 다음 예약 때 같은 시각부터 다시 본다
+    if (s === undefined) break;
+    seen.push([h, s]);
+    if (s === 'snow') break;
+  }
+
+  await db.runTransaction(async (tx) => {
+    const [s, m] = await Promise.all([tx.get(ref), tx.get(meter)]);
+    let n = (s.data() as GridDoc | undefined) ?? blank(id);
+    if (verdict && due.forecast) n = applyForecast(n, due.forecast, verdict, now);
+    for (const [h, v] of seen) n = applyObservation(n, h, v, now);
+    n = prune(n, now);
+    const fails = failed ? (n.fails ?? 0) + 1 : 0;
+    // 무한 재시도 방지: 10분 → 20분 → 40분 → 최대 60분 뒤에만 다시 시도
+    const { leaseUntil: _l, retryAt: _r, ...rest } = n;
+    void _l; void _r;
+    tx.set(ref, { ...rest, fails, checkedAt: failed ? n.checkedAt ?? null : now, ...(failed ? { retryAt: now + Math.min(60, 10 * 2 ** (fails - 1)) * 60000 - 90000 } : {}) });
+    const u = m.data() as { date?: string; calls?: number; left?: number | null } | undefined;
+    tx.set(meter, { date: today, calls: (u?.date === today ? u.calls ?? 0 : 0) + calls, left: left ?? (u?.date === today ? u.left ?? null : null) });
+  });
+  if (failed) console.warn(`[winter] KMA ${id} ${code}`); // 격자와 오류 코드만
+  return !failed ? 'updated' : verdict || seen.length ? 'partial' : 'failed';
+}
+
+// ── 온기(방)별 기준 지역 ──
+/** 지역을 정한 사람이 있으면 그 지역들만, 아무도 없으면 기본 지역 */
+export function activeGrids(members: WinterRoom['members'], present?: string[]): string[] {
+  const g = Object.entries(members ?? {}).filter(([uid]) => !present || present.includes(uid)).map(([, m]) => m.grid);
+  return g.length ? [...new Set(g)].sort() : [DEFAULT_GRID];
+}
+const historyOf = (r: WinterRoom | undefined) => (r?.history?.length ? r.history : [{ at: 0, grids: [DEFAULT_GRID] }]);
+export const currentGrids = (r: WinterRoom | undefined) => historyOf(r)[historyOf(r).length - 1].grids;
+
+/** 기준이 바뀐 시각을 이력에 남긴다. 이전 구간은 이전 지역 그대로 계산되므로 지난 강설이 달라지지 않는다 */
+export function withHistory(room: WinterRoom, now: number, present?: string[]): WinterRoom {
+  const h = historyOf(room);
+  const next = activeGrids(room.members, present);
+  if (h[h.length - 1].grids.join() === next.join()) return { ...room, history: h };
+  const all = [...h, { at: now, grids: next }];
+  const min = now - KEEP_DAYS * 86400000;
+  return { ...room, history: all.filter((_, i) => i === all.length - 1 || all[i + 1].at > min) };
+}
+
+export async function setMemberRegion(db: Firestore, room: string, member: string, region: Omit<MemberRegion, 'at'> | null, present: string[], now = Date.now()) {
+  const ref = db.collection('winterRooms').doc(room);
+  return db.runTransaction(async (tx) => {
+    const cur = ((await tx.get(ref)).data() as WinterRoom | undefined) ?? {};
+    // 방을 떠난 사람의 지역은 함께 지운다
+    const members = Object.fromEntries(Object.entries(cur.members ?? {}).filter(([uid]) => uid !== member && present.includes(uid)));
+    if (region) members[member] = { ...region, at: now };
+    const next = withHistory({ ...cur, members }, now, present);
+    tx.set(ref, next);
+    return next;
+  });
+}
+
+/** 앱에 전달할 강설 구간. 어느 지역 때문인지는 담지 않는다 */
+export async function roomSpans(db: Firestore, room: string, now: number, present: string[]): Promise<{ spans: SnowSpan[]; grids: string[]; room: WinterRoom }> {
+  const ref = db.collection('winterRooms').doc(room);
+  let r = (await ref.get()).data() as WinterRoom | undefined;
+  // 상대가 방을 떠나 기준이 달라졌다면 지금부터 반영한다
+  if (r && activeGrids(r.members, present).join() !== currentGrids(r).join()) {
+    r = await db.runTransaction(async (tx) => {
+      const next = withHistory(((await tx.get(ref)).data() as WinterRoom | undefined) ?? {}, now, present);
+      tx.set(ref, next);
+      return next;
+    });
+  }
+  const hist = historyOf(r);
+  const ids = [...new Set(hist.flatMap((h) => h.grids))];
+  const snaps = await db.getAll(...ids.map((id) => db.collection('winterGrids').doc(id)));
+  const days = new Map(ids.map((id, i) => [id, gridDays(snaps[i].data() as GridDoc | undefined)]));
+  const sources: SnowSource[] = hist.flatMap((h, i) => h.grids.map((id) => ({ days: days.get(id)!, from: h.at, to: hist[i + 1]?.at ?? Infinity })));
+  const today = kstDay(now);
+  return { spans: mergeSpans(sources, today - LOOKBACK_DAYS - 1, today + 3), grids: currentGrids(r), room: r ?? {} };
+}
+
+/** 예약 작업: 쓰이는 격자를 모두 갱신하고, 하루 한 번 없어진 방의 지역 정보를 지운다 */
+export async function runWinterJob(db: Firestore, now = Date.now(), call: KmaFetch = fetchKma) {
+  const rooms = await db.collection('winterRooms').get();
+  const grids = new Set<string>([DEFAULT_GRID]);
+  let removed = 0;
+  const sweep = kstStamp(now).slice(8) === '04';
+  for (const d of rooms.docs) {
+    if (sweep && !(await db.collection('rooms').doc(d.id).get()).exists) { await d.ref.delete(); removed++; continue; }
+    for (const g of currentGrids(d.data() as WinterRoom)) grids.add(g);
+  }
+  const queue = [...grids];
+  const count: Partial<Record<RefreshResult, number>> = {};
+  const until = Date.now() + 45000;
+  await Promise.all([0, 1, 2, 3].map(async () => {
+    for (let id; Date.now() < until && (id = queue.shift()); ) {
+      const r = await refreshGrid(db, id, now, call).catch(() => 'failed' as const);
+      count[r] = (count[r] ?? 0) + 1;
+    }
+  }));
+  return { grids: grids.size, left: queue.length, removed, ...count };
+}

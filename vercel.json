@@ -4,6 +4,10 @@
     {
       "path": "/api/daily-question/cron/",
       "schedule": "5 23 * * *"
+    },
+    {
+      "path": "/api/winter/cron/",
+      "schedule": "10 15 * * *"
     }
   ]
 }
